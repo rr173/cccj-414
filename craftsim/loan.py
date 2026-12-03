@@ -94,6 +94,12 @@ from typing import Any, Dict, List, Optional, Tuple
 from .clock import Clock
 from .model import B_CONFIRMED, B_SHIPPED_UNACKED, stable_hash, to_jsonable
 from .store import DiskStore
+from .accident import (
+    C_CERTAIN_CLEAN, K_CLEAN, K_CONTACT, MAX_OPERATIONS, Accident, AccidentOperation, AccidentOrdering,
+    FieldCleanRecord, analyze, case_sample_ids, evidence_signature,
+    has_cycle, operations_to_dicts, orderings_to_dicts, tooling_ids,
+    validate_operations, validate_orderings,
+)
 
 STATE_DOC = "loan_state"
 # A date safely past any realistic horizon, used as the "available forever"
@@ -159,6 +165,10 @@ class Sample:
     promised_return: Optional[str] = None
     overdue: bool = False
     admitted_at: str = ""
+    # Accident that physically decontaminated this piece ON SITE (现场验净).
+    # The isolation exemption is scoped to this one accident; every other
+    # accident still judges the piece by its own sealed evidence.
+    field_clean_accident_id: Optional[str] = None
 
 
 @dataclass
@@ -193,6 +203,9 @@ class HandoverReceipt:
     account_id: Optional[str] = None
     # Snapshot of the per-sample compensation caps (cents) applied at handover.
     caps: Dict[str, int] = field(default_factory=dict)
+    # Current holder (borrower name) shown on the receipt; purely derived from
+    # `borrower` but recorded so queries never have to guess.
+    holder: str = ""
 
     @property
     def all_returned(self) -> bool:
@@ -530,6 +543,9 @@ class LoanDesk:
         self.requests: Dict[str, dict] = {}         # request_no -> stored result
         self.events: List[dict] = []
         self.accounts: Dict[str, GuaranteeAccount] = {}
+        self.accidents: Dict[str, Accident] = {}
+        # Per-evidence verdict cache, rebuilt whenever durable state reloads.
+        self._verdict_cache: Dict[str, dict] = {}
         self._counters: Dict[str, int] = {}
         self._boot()
 
@@ -571,7 +587,16 @@ class LoanDesk:
             av["refunds"] = [RefundRecord(**r) for r in av.get("refunds", [])]
             av["deductions"] = [DeductionLine(**d) for d in av.get("deductions", [])]
             self.accounts[aid] = GuaranteeAccount(**av)
+        self.accidents = {}
+        for aid, av in raw.get("accidents", {}).items():
+            av = dict(av)
+            av["operations"] = [AccidentOperation(**o) for o in av["operations"]]
+            av["orderings"] = [AccidentOrdering(**o) for o in av["orderings"]]
+            fc = av.get("field_clean")
+            av["field_clean"] = FieldCleanRecord(**fc) if fc else None
+            self.accidents[aid] = Accident(**av)
         self._counters = dict(raw.get("counters", {}))
+        self._verdict_cache = {}
 
     def _persist(self) -> None:
         payload = {
@@ -585,6 +610,7 @@ class LoanDesk:
             "requests": self.requests,
             "events": self.events,
             "accounts": {k: asdict(v) for k, v in self.accounts.items()},
+            "accidents": {k: to_jsonable(v) for k, v in self.accidents.items()},
             "counters": dict(self._counters),
         }
         self.disk.write(STATE_DOC, payload)
@@ -832,6 +858,11 @@ class LoanDesk:
                     )
                 if sid in seen_samples:
                     raise LoanConflict(f"sample {sid} handed to two booths")
+                if self.is_sample_isolated(sid):
+                    raise LoanConflict(
+                        f"sample {sid} is under accident isolation (确定串色/可能串色); "
+                        "it may not be physically lent out"
+                    )
                 seen_samples.add(sid)
                 handed[bid] = sid
             missing = sorted(set(booth_ids) - set(handed))
@@ -839,6 +870,15 @@ class LoanDesk:
                 raise LoanConflict(
                     "whole-order handover required; booths missing: " + ", ".join(missing)
                 )
+            # Every planned piece of this booth set must itself be lendable; a
+            # reservation is only scheduled on pieces that are actually
+            # available, so a stale leak is caught here too.
+            for sid in handed.values():
+                if self.is_sample_isolated(sid):
+                    raise LoanConflict(
+                        f"sample {sid} is under accident isolation and cannot be "
+                        "physically handed over"
+                    )
             # All checks (including the impact on other reservations) run
             # BEFORE any mutation, so a refusal can never leave a partial
             # handover behind.  Treat the handed pieces as a hard occupation
@@ -860,7 +900,7 @@ class LoanDesk:
                 return_day=loan.return_day, handed=dict(handed),
                 returned={sid: False for sid in handed.values()},
                 account_id=g_account.account_id if g_account else None,
-                caps=dict(g_caps),
+                caps=dict(g_caps), holder=loan.borrower,
             )
             self.receipts[receipt_id] = receipt
             loan.status = L_PICKED_UP
@@ -1657,6 +1697,11 @@ class LoanDesk:
             for sid, s in self.samples.items():
                 if s.category not in booth.categories:
                     continue
+                if self.is_sample_isolated(sid):
+                    # Accident isolation removes a piece from the borrowing
+                    # schedule entirely; it stays out of choice until every
+                    # isolating accident is released for it.
+                    continue
                 blocked = False
                 for h_start, h_end in hard.get(sid, []):
                     if self._overlaps(loan.start_day, loan.return_day, h_start, h_end):
@@ -1701,6 +1746,7 @@ class LoanDesk:
             key=lambda l: l.seq,
         )
         for loan in ordered:
+            was_scheduled = loan.status == L_SCHEDULED
             assignment = self._match_booths(loan, hard)
             if assignment is None:
                 loan.status = L_WAITLIST
@@ -1711,14 +1757,483 @@ class LoanDesk:
                 })
                 continue
             changed = loan.assignment != assignment
+            if (not was_scheduled) or changed:
+                # A transition into / within the schedule is a release /
+                # re-prioritisation event and is explicitly traced.
+                self._log("loan_scheduled", {
+                    "loan_id": loan.loan_id, "assignment": dict(assignment),
+                    "changed": changed, "newly_scheduled": not was_scheduled,
+                    "priority_seq": loan.seq,
+                })
             loan.status = L_SCHEDULED
             loan.assignment = assignment
             for booth_id, sid in assignment.items():
                 hard.setdefault(sid, []).append((loan.start_day, loan.return_day))
-            self._log("loan_scheduled", {
-                "loan_id": loan.loan_id, "assignment": dict(assignment),
-                "changed": changed,
+
+    # ============================================================ 8. accident isolation
+    #  巡展工装沾染颜料: one accident = one initially painted tooling + the
+    #  operations before sealing + the ordering evidence known at that moment.
+    #  The possible-world analysis is pure (accident.py); the desk owns the
+    #  durable records, the isolation gate and the sealed verdicts.
+
+    def _accident(self, accident_id: str) -> Accident:
+        if accident_id not in self.accidents:
+            raise LoanConflict(f"unknown accident {accident_id}")
+        return self.accidents[accident_id]
+
+    @staticmethod
+    def _normalize_operation_payload(operations: List[dict]) -> List[dict]:
+        try:
+            validate_operations(operations)
+        except ValueError as exc:
+            raise LoanConflict(str(exc)) from exc
+        norm = []
+        for i, op in enumerate(operations):
+            if op["kind"] == K_CONTACT:
+                norm.append({"op_id": str(op["op_id"]).strip(), "kind": K_CONTACT,
+                             "index": i, "sample_id": str(op["sample_id"]).strip(),
+                             "tooling_id": str(op["tooling_id"]).strip()})
+            else:
+                norm.append({"op_id": str(op["op_id"]).strip(), "kind": K_CLEAN,
+                             "index": i, "target_type": op["target_type"],
+                             "target_id": str(op["target_id"]).strip()})
+        return norm
+
+    @staticmethod
+    def _normalize_ordering_payload(orderings) -> List[dict]:
+        if orderings is None:
+            return []
+        try:
+            validate_orderings(orderings)
+        except ValueError as exc:
+            raise LoanConflict(str(exc)) from exc
+        out = []
+        for edge in orderings:
+            out.append({"before": str(edge["before"]).strip(),
+                        "after": str(edge["after"]).strip()})
+        return out
+
+    def _verdicts(self, accident: Accident,
+                  extra_orderings: Optional[List[dict]] = None) -> dict:
+        ops = operations_to_dicts(accident.operations)
+        ords = orderings_to_dicts(accident.orderings)
+        if extra_orderings:
+            ords = ords + list(extra_orderings)
+        try:
+            return analyze(accident.initial_painted_tooling, ops, ords)
+        except ValueError as exc:
+            raise LoanConflict(f"accident {accident.accident_id}: {exc}") from exc
+
+    def _accident_verdict_map(self, accident: Accident,
+                              extra_orderings: Optional[List[dict]] = None
+                              ) -> Dict[str, str]:
+        if extra_orderings is not None:
+            cached = self._verdicts(accident, extra_orderings)
+            return {sid: row["status"] for sid, row in cached["samples"].items()}
+        cache_key = evidence_signature(
+            accident.initial_painted_tooling,
+            operations_to_dicts(accident.operations),
+            orderings_to_dicts(accident.orderings))
+        cached = self._verdict_cache.get(cache_key)
+        if cached is None:
+            cached = self._verdicts(accident, extra_orderings)
+            self._verdict_cache[cache_key] = cached
+        result = cached
+        return {sid: row["status"] for sid, row in result["samples"].items()}
+
+    def is_sample_isolated(self, sample_id: str) -> bool:
+        """True when ANY accident still judges this sample non-certain-clean.
+
+        A field clean released the piece for ONE accident only; the sealed
+        verdict stays on the record, but another accident may still isolate it.
+        """
+        for accident in self.accidents.values():
+            verdicts = self._accident_verdict_map(accident)
+            if sample_id not in verdicts:
+                continue
+            if verdicts[sample_id] == C_CERTAIN_CLEAN:
+                continue
+            if accident.field_clean is not None and \
+                    sample_id in accident.field_clean.sample_ids:
+                continue          # released for this accident by 现场验净
+            return True
+        return False
+
+    def isolating_accidents(self, sample_id: str) -> List[str]:
+        out = []
+        for aid, accident in sorted(self.accidents.items()):
+            verdicts = self._accident_verdict_map(accident)
+            if verdicts.get(sample_id, C_CERTAIN_CLEAN) == C_CERTAIN_CLEAN:
+                continue
+            if accident.field_clean is not None and \
+                    sample_id in accident.field_clean.sample_ids:
+                continue
+            out.append(aid)
+        return out
+
+    # ---- write side -----------------------------------------------------
+    def register_accident(self, request_no: str, *, registered_by: str,
+                          initial_painted_tooling: str,
+                          operations: List[dict],
+                          orderings: Optional[List[dict]] = None,
+                          day: Optional[str] = None) -> dict:
+        """登记一宗事故: one initially painted tooling + that day's operations.
+
+        `operations` are the operations that ACTUALLY happened before sealing;
+        their list order is not evidence.  `orderings` (optional) carry the
+        known temporal evidence.  `day` optionally claims the accident day; it
+        must be a valid ISO date not after the sealing day (which is the desk's
+        current business day).  Sealing happens now, so a later operation can
+        never be part of this accident; only the ordering evidence may be
+        supplemented later.
+        """
+        payload = {"registered_by": registered_by,
+                   "initial_painted_tooling": initial_painted_tooling,
+                   "operations": operations, "orderings": orderings,
+                   "day": day}
+
+        def _do():
+            name = str(registered_by or "").strip()
+            if not name:
+                raise LoanConflict("accident registration needs registered_by")
+            tool = str(initial_painted_tooling or "").strip()
+            if not tool:
+                raise LoanConflict("accident needs the initially painted tooling id")
+            planned_day = self.today if day is None else str(day)
+            try:
+                d = date.fromisoformat(planned_day)
+            except ValueError:
+                raise LoanConflict("accident day must be an ISO date YYYY-MM-DD")
+            if planned_day > self.today:
+                raise LoanConflict(
+                    f"accident day {planned_day} is in the future (today {self.today}); "
+                    "only operations that already happened before sealing can be recorded")
+
+            norm_ops = self._normalize_operation_payload(operations)
+            norm_ords = self._normalize_ordering_payload(orderings)
+            if has_cycle(len(norm_ops), norm_ops, norm_ords):
+                raise LoanConflict(
+                    "the supplied ordering evidence contradicts itself (cycle); "
+                    "the whole accident registration is refused")
+            # Any named sample must already be admitted to the warehouse.
+            for sid in case_sample_ids(norm_ops):
+                if sid not in self.samples:
+                    raise LoanConflict(
+                        f"sample {sid} is not an admitted warehouse sample; use the "
+                        "existing arrival id")
+            accident_id = self._next_id("ACC")
+            sealed_at = self.clock.tick()
+            accident = Accident(
+                accident_id=accident_id, seq=len(self.accidents) + 1,
+                registered_by=name, registered_at=sealed_at,
+                sealed_at=sealed_at, day=planned_day,
+                initial_painted_tooling=tool,
+                toolings=tooling_ids(tool, norm_ops),
+                operations=[AccidentOperation(**o) for o in norm_ops],
+                orderings=[AccidentOrdering(**o) for o in norm_ords],
+            )
+            try:
+                sealed = self._verdicts(accident)
+            except LoanConflict as exc:
+                raise LoanConflict(str(exc)) from exc
+            verdicts = {sid: row["status"] for sid, row in sealed["samples"].items()}
+            accident.seal_verdicts = dict(verdicts)
+            accident.seal_witnesses = {
+                sid: {"contaminated": row["witness_contaminated"],
+                      "clean": row["witness_clean"]}
+                for sid, row in sealed["samples"].items()
+            }
+            self.accidents[accident_id] = accident
+            self._log("accident_registered", {
+                "accident_id": accident_id, "registered_by": name,
+                "initial_painted_tooling": tool, "day": planned_day,
+                "operations": norm_ops, "orderings": norm_ords,
+                "seal_verdicts": dict(verdicts),
             })
+            self._recompute()
+            return self._accident_view(accident)
+
+        return self._guarded(request_no, payload, _do)
+
+    def add_orderings(self, request_no: str, accident_id: str,
+                      orderings: List[dict]) -> dict:
+        """补充先后关系 (append-only).  Any new relation that cannot hold with
+        the existing evidence refuses the WHOLE request; nothing is written."""
+        payload = {"accident_id": accident_id, "orderings": orderings}
+
+        def _do():
+            accident = self._accident(accident_id)
+            # Evidence may still be supplemented after an on-site release; the
+            # sealed verdict lives in its own field and is never rewritten.
+            norm_ords = self._normalize_ordering_payload(orderings)
+            if not norm_ords:
+                raise LoanConflict("no ordering relation supplied")
+            existing = {(o.before, o.after) for o in accident.orderings}
+            incoming = {(o["before"], o["after"]) for o in norm_ords}
+            duplicate = incoming & existing
+            if duplicate:
+                raise LoanConflict(
+                    "ordering relation already registered: " +
+                    ", ".join(f"{a}->{b}" for a, b in sorted(duplicate)))
+            pos = {o.op_id: i for i, o in enumerate(accident.operations)}
+            for edge in norm_ords:
+                if edge["before"] not in pos or edge["after"] not in pos:
+                    raise LoanConflict(
+                        f"ordering {edge['before']}->{edge['after']} references an "
+                        "unknown operation of this accident")
+                if edge["before"] == edge["after"]:
+                    raise LoanConflict("an operation cannot precede itself")
+            merged = orderings_to_dicts(accident.orderings) + norm_ords
+            if has_cycle(len(accident.operations), operations_to_dicts(accident.operations),
+                         merged):
+                raise LoanConflict(
+                    "the supplement contradicts the existing evidence: together they "
+                    "admit no complete operation order, so the whole request is refused")
+            # Prove the merged evidence still yields complete orders.
+            try:
+                result = self._verdicts(accident, extra_orderings=norm_ords)
+            except LoanConflict:
+                raise LoanConflict(
+                    "the supplement contradicts the existing evidence and is refused")
+            at = self.clock.tick()
+            for edge in norm_ords:
+                accident.orderings.append(AccidentOrdering(
+                    before=edge["before"], after=edge["after"], added_at=at))
+            self._log("accident_orderings_added", {
+                "accident_id": accident_id, "orderings": norm_ords,
+                "verdicts": {sid: row["status"]
+                             for sid, row in result["samples"].items()},
+            })
+            self._recompute()
+            return self._accident_view(accident)
+
+        return self._guarded(request_no, payload, _do)
+
+    def field_clean_sample(self, request_no: str, accident_id: str,
+                           sample_ids: List[str], actor: str) -> dict:
+        """质检员按事故登记一次现场验净: lifts THIS accident's isolation for
+        the named physically-present samples, keeping both the sealed verdict
+        and the evidence untouched.  A piece actually out on loan cannot be
+        physically cleaned, so the whole request is refused."""
+        payload = {"accident_id": accident_id, "sample_ids": list(sample_ids),
+                   "actor": actor}
+
+        def _do():
+            accident = self._accident(accident_id)
+            if accident.field_clean is not None:
+                raise LoanConflict(
+                    f"accident {accident_id} already has a registered field clean "
+                    f"({accident.field_clean.receipt_id}); only one per accident")
+            name = str(actor or "").strip()
+            if not name:
+                raise LoanConflict("field clean needs the inspector (actor)")
+            ids = []
+            for sid in sample_ids:
+                sid = str(sid).strip()
+                if sid not in ids:
+                    ids.append(sid)
+            if not ids:
+                raise LoanConflict("field clean needs at least one sample id")
+            current = self._accident_verdict_map(accident)
+            sealed = dict(accident.seal_verdicts)
+            for sid in ids:
+                if sid not in current:
+                    raise LoanConflict(
+                        f"sample {sid} is not part of accident {accident_id}")
+                sample = self.samples.get(sid)
+                if sample is None:
+                    raise LoanConflict(f"sample {sid} is not admitted to the warehouse")
+                if sample.location != S_IN:
+                    raise LoanConflict(
+                        f"sample {sid} is not physically in the warehouse; an on-site "
+                        "clean can only be done on a piece that is actually here")
+                if current[sid] == C_CERTAIN_CLEAN:
+                    raise LoanConflict(
+                        f"sample {sid} is already {C_CERTAIN_CLEAN} at this accident; "
+                        "nothing to release")
+            receipt_id = self._next_id("FCR")
+            record = FieldCleanRecord(
+                receipt_id=receipt_id, accident_id=accident_id,
+                sample_ids=list(ids), actor=name, at=self.clock.tick(),
+                sealed_verdicts={sid: sealed.get(sid, C_CERTAIN_CLEAN) for sid in ids},
+                verdicts_at_release={sid: current[sid] for sid in ids},
+            )
+            accident.field_clean = record
+            for sid in ids:
+                self.samples[sid].field_clean_accident_id = accident_id
+            self._log("field_clean_registered", {
+                "accident_id": accident_id, "receipt_id": receipt_id,
+                "sample_ids": list(ids), "actor": name,
+                "sealed_verdicts": record.sealed_verdicts,
+                "verdicts_at_release": record.verdicts_at_release,
+            })
+            self._recompute()
+            view = self._accident_view(accident)
+            view["field_clean_receipt"] = asdict(record)
+            view["released"] = [sid for sid in ids
+                                if not self.is_sample_isolated(sid)]
+            # Every sample of this accident that is still detained - whether or
+            # not it was named in the field-clean request.
+            view["still_isolated"] = [sid for sid in sorted(current)
+                                      if self.is_sample_isolated(sid)]
+            return view
+
+        return self._guarded(request_no, payload, _do)
+
+    # ---- read side ------------------------------------------------------
+    def _accident_view(self, accident: Accident) -> dict:
+        result = self._verdicts(accident)
+        current = {sid: row["status"] for sid, row in result["samples"].items()}
+        rows = []
+        for sid in sorted(current):
+            row = result["samples"][sid]
+            rows.append({
+                "sample_id": sid,
+                "status": row["status"],
+                "sealed_status": accident.seal_verdicts.get(sid),
+                "isolated": self.is_sample_isolated(sid),
+                "isolating_accidents": self.isolating_accidents(sid),
+                "witness_contaminated": row["witness_contaminated"],
+                "witness_clean": row["witness_clean"],
+            })
+        return {
+            "accident_id": accident.accident_id,
+            "seq": accident.seq,
+            "registered_by": accident.registered_by,
+            "registered_at": accident.registered_at,
+            "sealed_at": accident.sealed_at,
+            "day": accident.day,
+            "initial_painted_tooling": accident.initial_painted_tooling,
+            "toolings": list(accident.toolings),
+            "operations": [
+                {k: v for k, v in asdict(o).items()}
+                for o in accident.operations
+            ],
+            "orderings": [{"before": o.before, "after": o.after,
+                           "added_at": o.added_at} for o in accident.orderings],
+            "sealed_verdicts": dict(accident.seal_verdicts),
+            "sealed_witnesses": {k: dict(v)
+                                 for k, v in accident.seal_witnesses.items()},
+            "current_verdicts": current,
+            "samples": rows,
+            "final_states": result["final_states"],
+            "explored_states": result["explored_states"],
+            "field_clean": asdict(accident.field_clean) if accident.field_clean else None,
+            "fully_released": all(not r["isolated"] for r in rows) if rows else True,
+        }
+
+    def accident_status(self, accident_id: str) -> dict:
+        """质检员查询: 每件样品确定串色 / 可能串色 / 确定洁净 + 两条见证顺序."""
+        return self._accident_view(self._accident(accident_id))
+
+    def list_accidents(self) -> List[dict]:
+        out = []
+        for aid in sorted(self.accidents):
+            out.append(self._accident_view(self.accidents[aid]))
+        return out
+
+    def isolation_report(self) -> List[dict]:
+        """质检员查询: 案中每件样品当前的隔离状态与隔离来源."""
+        rows = []
+        all_ids = set()
+        for accident in self.accidents.values():
+            all_ids |= set(self._accident_verdict_map(accident))
+        for sid in sorted(all_ids):
+            sample = self.samples.get(sid)
+            rows.append({
+                "sample_id": sid,
+                "status": "isolated" if self.is_sample_isolated(sid) else "released",
+                "isolating_accidents": self.isolating_accidents(sid),
+                "isolated": self.is_sample_isolated(sid),
+                "sealed_verdicts": {
+                    aid: self.accidents[aid].seal_verdicts.get(sid)
+                    for aid in sorted(self.accidents)
+                    if sid in self.accidents[aid].seal_verdicts
+                },
+                "location": sample.location if sample else None,
+                "loanable": bool(sample is not None and sample.location == S_IN
+                                 and not self.is_sample_isolated(sid)),
+                "field_clean_accidents": (
+                    [sample.field_clean_accident_id]
+                    if sample is not None and sample.field_clean_accident_id else []
+                ),
+            })
+        return rows
+
+    def check_loanability(self, sample_id: str) -> dict:
+        """库管查询: 这件样品现在能否实际领出, 不能则说明哪宗事故拦住了它."""
+        sample = self.samples.get(sample_id)
+        if sample is None:
+            raise LoanConflict(f"sample {sample_id} is not admitted to the warehouse")
+        blocking = self.isolating_accidents(sample_id)
+        if sample.location == S_OUT:
+            reason = "sample is physically out on loan"
+            ok = False
+        elif blocking:
+            reason = "sample is under accident isolation"
+            ok = False
+        else:
+            ok = True
+            reason = "sample may be lent"
+        return {
+            "sample_id": sample_id, "loanable": ok, "location": sample.location,
+            "isolating_accidents": blocking, "reason": reason,
+        }
+
+    def isolated_out_samples(self) -> List[dict]:
+        """Pieces that still need isolation but are already physically out.
+
+        Lists the current holder and the actual handover receipt for each, so
+        the inspector can follow up out-of-band.  A return does NOT lift
+        isolation by itself.
+        """
+        out = []
+        for sample in sorted(self.samples.values(), key=lambda s: s.sample_id):
+            if sample.location != S_OUT:
+                continue
+            blocking = self.isolating_accidents(sample.sample_id)
+            if not blocking:
+                continue
+            receipt = self._open_receipt_for(sample.sample_id)
+            out.append({
+                "sample_id": sample.sample_id,
+                "category": sample.category,
+                "loan_id": sample.loan_id_when_out,
+                "receipt_id": receipt.receipt_id if receipt else None,
+                "holder": receipt.borrower if receipt else None,
+                "outbound_day": receipt.outbound_day if receipt else None,
+                "return_day": receipt.return_day if receipt else None,
+                "promised_return": sample.promised_return,
+                "overdue": sample.overdue,
+                "isolating_accidents": blocking,
+                "sealed_verdicts": {
+                    aid: self.accidents[aid].seal_verdicts.get(sample.sample_id)
+                    for aid in blocking
+                },
+            })
+        return out
+
+    def _open_receipt_for(self, sample_id: str) -> Optional[HandoverReceipt]:
+        for receipt in self.receipts.values():
+            if sample_id in receipt.handed.values() and not receipt.returned.get(sample_id):
+                return receipt
+        return None
+
+    def detained_samples(self) -> List[dict]:
+        """In-warehouse pieces removed from the borrowing schedule by isolation."""
+        out = []
+        for sample in sorted(self.samples.values(), key=lambda s: s.sample_id):
+            if sample.location != S_IN:
+                continue
+            blocking = self.isolating_accidents(sample.sample_id)
+            if not blocking:
+                continue
+            out.append({
+                "sample_id": sample.sample_id, "category": sample.category,
+                "isolating_accidents": blocking,
+                "field_clean_accident_id": sample.field_clean_accident_id,
+            })
+        return out
 
     # ============================================================ queries
     def _loan(self, loan_id: str) -> Loan:
@@ -1751,6 +2266,7 @@ class LoanDesk:
         return self._loan_view(self._loan(loan_id))
 
     def list_receipts(self, include_returned: bool = True) -> List[dict]:
+        """交接回执 (实际样品/借展单/出库日). 事故隔离永远不会改写它."""
         out = []
         for r in self.receipts.values():
             if not include_returned and r.all_returned:
@@ -1762,6 +2278,9 @@ class LoanDesk:
                 "returned": dict(r.returned),
                 "unreturned_samples": r.unreturned_samples(),
                 "complete": r.all_returned,
+                "holder": r.borrower,
+                "isolated": sorted(sid for sid in r.unreturned_samples()
+                                   if self.is_sample_isolated(sid)),
             })
         return sorted(out, key=lambda r: (r["outbound_day"], r["receipt_id"]))
 
@@ -1838,7 +2357,8 @@ class LoanDesk:
             if set(loan.assignment) != {b.booth_id for b in loan.booths}:
                 findings.append(f"loan {loan.loan_id} scheduled without a full assignment")
         self._audit_guarantees(findings)
-        return {"today": self.today,
+        self._audit_accidents(findings)
+        return {"today": self.today, "accidents": len(self.accidents),
                 "samples": len(self.samples), "loans": len(self.loans),
                 "receipts": len(self.receipts), "returns": len(self.returns),
                 "accounts": len(self.accounts),
@@ -1966,6 +2486,52 @@ class LoanDesk:
                     if receipt.caps.get(sid) != account.caps.get(sid):
                         findings.append(f"receipt {rid} cap snapshot for {sid} does not "
                                         f"match account {aid} fixed cap")
+
+    def _audit_accidents(self, findings: List[str]) -> None:
+        """Structural / consistency invariants for sealed accidents."""
+        for aid, a in self.accidents.items():
+            if aid != a.accident_id:
+                findings.append(f"accident key {aid} != accident_id {a.accident_id}")
+            if len(a.operations) > MAX_OPERATIONS:
+                findings.append(f"accident {aid} records more than {MAX_OPERATIONS} operations")
+            ids = [o.op_id for o in a.operations]
+            if len(set(ids)) != len(ids):
+                findings.append(f"accident {aid} has duplicate operation ids")
+            pos = {op: i for i, op in enumerate(ids)}
+            for edge in a.orderings:
+                if edge.before not in pos or edge.after not in pos:
+                    findings.append(f"accident {aid} ordering references an unknown op")
+            if has_cycle(len(a.operations), operations_to_dicts(a.operations),
+                         orderings_to_dicts(a.orderings)):
+                findings.append(f"accident {aid} ordering evidence contains a cycle")
+            for sid in case_sample_ids(operations_to_dicts(a.operations)):
+                if sid not in self.samples:
+                    findings.append(f"accident {aid} references unknown sample {sid}")
+            try:
+                current = self._accident_verdict_map(a)
+            except LoanConflict as exc:
+                findings.append(str(exc))
+                continue
+            if set(current) != set(a.seal_verdicts):
+                findings.append(f"accident {aid} sample set drifted since sealing")
+            if a.field_clean is not None:
+                fc = a.field_clean
+                if fc.accident_id != aid:
+                    findings.append(f"accident {aid} field clean points at {fc.accident_id}")
+                for sid in fc.sample_ids:
+                    if sid not in current:
+                        findings.append(f"accident {aid} field clean names unknown sample {sid}")
+                    elif fc.sealed_verdicts.get(sid) == C_CERTAIN_CLEAN:
+                        findings.append(f"accident {aid} field clean released sample {sid} "
+                                        "that was already certain clean at sealing")
+        # cross-accident: no scheduled reservation may plan an isolated piece.
+        for loan in self.loans.values():
+            if loan.status != L_SCHEDULED:
+                continue
+            for sid in loan.assignment.values():
+                if self.is_sample_isolated(sid):
+                    findings.append(
+                        f"loan {loan.loan_id} is scheduled on isolated sample {sid}")
 
     # ---- 财务入口的同义名 (deposit 叫法, 同一套语义与请求号规则) ----
     open_deposit_account = open_guarantee_account

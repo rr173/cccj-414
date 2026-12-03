@@ -1,0 +1,121 @@
+[
+ {
+  "accident": "ACC-0001",
+  "final_states": 8,
+  "loanable": {
+   "S1": false,
+   "S2": false,
+   "S3": false
+  },
+  "scenario": "sealed",
+  "sealed_verdicts": {
+   "S1": "possible",
+   "S2": "possible",
+   "S3": "possible"
+  }
+ },
+ {
+  "accident": "ACC-0001",
+  "current_verdicts": {
+   "S1": "certain_contaminated",
+   "S2": "certain_clean",
+   "S3": "certain_clean"
+  },
+  "final_states": 1,
+  "loanable": {
+   "S1": false,
+   "S2": true,
+   "S3": true
+  },
+  "orderings_added": [
+   {
+    "after": "qt",
+    "before": "c1"
+   },
+   {
+    "after": "c2",
+    "before": "qt"
+   },
+   {
+    "after": "c3",
+    "before": "qt"
+   }
+  ],
+  "scenario": "supplemented"
+ },
+ {
+  "orderings_unchanged": 3,
+  "scenario": "refuted",
+  "verdicts": {
+   "S1": "certain_contaminated",
+   "S2": "certain_clean",
+   "S3": "certain_clean"
+  }
+ },
+ {
+  "after_return_loanable": false,
+  "out": [
+   {
+    "category": "陶瓷",
+    "holder": "甲展",
+    "isolating_accidents": [
+     "ACC-0001"
+    ],
+    "loan_id": "LOAN-0001",
+    "outbound_day": "2026-12-04",
+    "overdue": false,
+    "promised_return": "2026-12-08",
+    "receipt_id": "RCP-0001",
+    "return_day": "2026-12-08",
+    "sample_id": "S1",
+    "sealed_verdicts": {
+     "ACC-0001": "possible"
+    }
+   }
+  ],
+  "receipts": [
+   {
+    "borrower": "甲展",
+    "complete": true,
+    "handed": {
+     "W1": "S1"
+    },
+    "holder": "甲展",
+    "isolated": [],
+    "loan_id": "LOAN-0001",
+    "outbound_day": "2026-12-04",
+    "receipt_id": "RCP-0001",
+    "return_day": "2026-12-08",
+    "returned": {
+     "S1": true
+    },
+    "unreturned_samples": []
+   }
+  ],
+  "scenario": "isolated_out"
+ },
+ {
+  "another_accident": [
+   "ACC-0002"
+  ],
+  "receipt": {
+   "accident_id": "ACC-0001",
+   "actor": "质检员乙",
+   "at": "2026-12-03T08:00:30Z",
+   "receipt_id": "FCR-0001",
+   "sample_ids": [
+    "S1"
+   ],
+   "sealed_verdicts": {
+    "S1": "possible"
+   },
+   "verdicts_at_release": {
+    "S1": "possible"
+   }
+  },
+  "scenario": "field_clean",
+  "still_isolated": [
+   "S2"
+  ]
+ }
+]

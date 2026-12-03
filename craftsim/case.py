@@ -1668,3 +1668,81 @@ class Sandbox:
 
     def loan_audit(self) -> dict:
         return self.loan_desk.audit()
+
+    # ============================================================ 事故隔离与放行 (accident)
+    def register_accident(self, initial_painted_tooling: str,
+                          operations: List[dict], request_no: str, *,
+                          registered_by: str,
+                          orderings: Optional[List[dict]] = None,
+                          day: Optional[str] = None) -> dict:
+        """登记一宗事故并封存: 一件起初带颜料的工装 + 同一天封存前实际发生的
+        操作(最多12条) + 已知先后关系. 列表顺序不算证据; 封存后操作清单固定,
+        只能后补先后关系."""
+        try:
+            result = self.loan_desk.register_accident(
+                request_no, registered_by=registered_by,
+                initial_painted_tooling=initial_painted_tooling,
+                operations=operations, orderings=orderings, day=day)
+        except LoanConflict as exc:
+            raise Conflict(str(exc)) from exc
+        self.ledger.append("accident_registered", {
+            "request_no": request_no, "accident_id": result["accident_id"],
+            "initial_painted_tooling": initial_painted_tooling,
+            "sealed_verdicts": result["sealed_verdicts"],
+        })
+        return result
+
+    def add_accident_orderings(self, accident_id: str, orderings: List[dict],
+                               request_no: str) -> dict:
+        """后补先后关系. 与原证据无法同时成立(成环/无完整顺序)时整次拒绝."""
+        try:
+            result = self.loan_desk.add_orderings(request_no, accident_id, orderings)
+        except LoanConflict as exc:
+            raise Conflict(str(exc)) from exc
+        self.ledger.append("accident_orderings_added", {
+            "request_no": request_no, "accident_id": accident_id,
+            "orderings": orderings, "current_verdicts": result["current_verdicts"],
+        })
+        return result
+
+    def field_clean_sample(self, accident_id: str, sample_ids: List[str],
+                           actor: str, request_no: str) -> dict:
+        """质检员按事故登记一次现场验净 (样品须实际在库), 解除该事故对本样品的
+        隔离, 同时保留封存时的判定与证据."""
+        try:
+            result = self.loan_desk.field_clean_sample(
+                request_no, accident_id, sample_ids, actor)
+        except LoanConflict as exc:
+            raise Conflict(str(exc)) from exc
+        self.ledger.append("accident_field_clean", {
+            "request_no": request_no, "accident_id": accident_id,
+            "sample_ids": result["field_clean_receipt"]["sample_ids"],
+            "receipt_id": result["field_clean_receipt"]["receipt_id"],
+            "still_isolated": result["still_isolated"],
+        })
+        return result
+
+    # ---- accident read side ---------------------------------------------
+    def accident_status(self, accident_id: str) -> dict:
+        """质检员查询: 每件样品的确定串色 / 可能串色 / 确定洁净与两条见证顺序."""
+        return self.loan_desk.accident_status(accident_id)
+
+    def list_accidents(self) -> List[dict]:
+        return self.loan_desk.list_accidents()
+
+    def isolation_report(self) -> List[dict]:
+        """质检员查询: 案中每件样品当前是否须隔离, 以及是哪宗事故在要求隔离."""
+        return self.loan_desk.isolation_report()
+
+    def sample_loanability(self, sample_id: str) -> dict:
+        """库管查询: 这件样品现在能否实际领出."""
+        return self.loan_desk.check_loanability(sample_id)
+
+    def list_isolated_out_samples(self) -> List[dict]:
+        """对仍需隔离却已借出的样品, 列出当前持有人与实际交接回执."""
+        return self.loan_desk.isolated_out_samples()
+
+    def list_detained_samples(self) -> List[dict]:
+        """库管查询: 因事故隔离而从借展排期移除、当前仍在库的样品."""
+        return self.loan_desk.detained_samples()
+

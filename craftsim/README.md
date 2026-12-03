@@ -17,12 +17,17 @@ craftsim/
   case.py       订单收敛主流程（R1–R13）+ 借展/押金 Sandbox 委托
   loan.py       展务库借展周转：到库登记 / 预约排期 / 领样 / 归还 / 营业日
                 + 借展押金担保账户（开户 / 出资 / 范围覆盖 / 退款 / 赔付扣款）
+                + 事故隔离与放行（登记封存 / 补证 / 现场验净 / 借展门禁）
+  accident.py   事故的纯推理层：把固定操作清单 + 已知先后关系枚举成完整顺序，
+                逐件样品判定确定串色 / 可能串色 / 确定洁净，并给出两条见证顺序
   state.py      快照与重建
 demo/
   demo_cases.py          A–F 六个场景的人读演示（--json 输出审计轨迹）
   loan_demo.py           借展周转三场景（领样影响他单 / 逾期 / 分件归还）
   deposit_demo.py        押金结算可复跑财务案例（同额两出资退款对比 + 赔付后担保核对）
   convergence_matrix.py  状态收敛矩阵
+  accident_demo.py       事故隔离与放行可复跑案例（同一份接触记录补先后证据后
+                         改变可领出的样品；--json 写 accident_audit.json）
 cases/
   test_core.py           46 个行为测试
   test_loan.py           25 个借展周转测试
@@ -41,8 +46,11 @@ python3 demo/convergence_matrix.py    # 旧包判定 × 更正的收敛矩阵
 python3 cases/run.py cases/test_core.py
 python3 cases/run.py cases/test_loan.py
 python3 cases/run.py cases/test_deposit.py
-# 一次性跑全部 96 个测试:
-python3 cases/run.py cases/test_core.py cases/test_loan.py cases/test_deposit.py
+python3 cases/run.py cases/test_accident.py   # 25 项
+python3 demo/accident_demo.py
+python3 demo/accident_demo.py --json      # 另写 demo/accident_audit.json
+# 一次性跑全部 121 个测试:
+python3 cases/run.py cases/test_core.py cases/test_loan.py cases/test_deposit.py cases/test_accident.py
 ```
 
 ## 关键语义
@@ -260,6 +268,75 @@ receipt_deposit_query`（`LoanDesk` 上同名别名亦可直接调用）。
 **6 个独立进程对同一磁盘并发退款**（24 笔 100 分请求在 C3 的 1000 分安全
 退款边界上恰好 10 笔成功、14 笔拒绝，新进程读到的终态与审计一致）；扣款
 贪心另与小规模实例的全穷举字典序最大向量随机对照一致。
+
+## 事故隔离与放行（accident.py + loan.py，巡展工装沾色事故）
+
+巡展工装沾到颜料后，经手样品可能串色。事故登记在封存时固定一宗事故，之后只
+能补充先后证据；隔离与放行直接作用于借展排期和实际领样门禁。
+
+### 关键语义
+
+* **登记封存 `register_accident`**：一宗事故 = 一件起初带颜料的工装（案内编号）
+  + 同一天、封存前实际发生的操作（最多 12 条）+ 已知操作先后关系。每条操作有
+  自己的编号，`contact` 是「一个样品与一件工装接触」，`clean` 是「对一个样品或
+  工装验净」。样品用既有到库编号，工装用案内编号。除起初带颜料的那件工装外，
+  其余对象起初洁净。**登记时的排列顺序不算证据**；`day` 只能是当天或更早，
+  封存后操作清单固定，之后只能 `add_accident_orderings` 补充先后关系。
+* **串色传播模型**：走完一个完整操作顺序时，接触只要一方带颜料，接触后双方都
+  带颜料；验净使指定对象从该时点起洁净，直到再次沾染。确定 = **所有**符合现有
+  证据的完整操作顺序都有同一结论。每件样品判为 `certain_contaminated` 确定串色、
+  `possible` 可能串色、`certain_clean` 确定洁净。
+* **两条见证顺序**：对 `possible` 的样品，报告分别给出一条封存时串色、一条封存
+  时洁净的完整操作顺序，供质检员复核；封存时的判定与见证顺序以
+  `sealed_verdicts` / `sealed_witnesses` 留在事故记录上。
+* **补证**：`add_accident_orderings` 追加关系，逐次重算判定。新增关系若与原证据
+  无法同时成立（成环 / 无完整顺序）则**整次拒绝**，一条也不写入；后补证据可以
+  改变事故判定与可领出的样品。
+* **隔离门禁**：判定为确定串色或可能串色的样品
+  * 从借展排期中移除（`_match_booths` 不再选它），
+  * 库管实际领样 `pickup_loan` 整单拒绝，
+  * 若已借出：`list_isolated_out_samples()` 列出当前持有人与实际交接回执；
+    借出样品**可以照原规则归还**，但归还本身不解除隔离；交接回执不被改写。
+* **放行**：样品实际在库时，质检员可按事故登记一次现场验净
+  `field_clean_sample`，解除**该事故**的隔离，同时保留封存时的判定和证据。
+  `list_isolated_out_samples` / `sample_loanability` 的隔离来源逐宗列出；仍有另一
+  宗事故要求隔离的样品仍不可借。补证使样品确定洁净时自动恢复借用。
+* **排期重排**：隔离或放行变化后，借展排期按**原预约优先级**（登记先后 `seq`）
+  重排，不改写已发出的交接回执；`loan_scheduled` 事件记录换样与重新排上。
+* **查询入口**：`accident_status(aid)` 每件样品的判定 + 两条见证顺序；
+  `list_accidents()`；`isolation_report()` 当前隔离与来源；
+  `sample_loanability(sid)` 库管能否实际领出；`list_detained_samples()` 在库但被
+  隔离的样品；`list_isolated_out_samples()` 已借出但仍需隔离的样品。
+* **持久化与并发**：事故记录与隔离状态写进 `LoanDesk` 的**同一份权威文档**
+  （原子落盘），在原有进程锁 + 磁盘 `flock` 内单次提交；写操作沿用请求号规则，
+  重启后判定、隔离和排期一致，并发办理等价于某个逐笔顺序。
+
+### 接口一览（Sandbox 委托；写操作均带 request_no）
+
+| 方法 | 作用 |
+|---|---|
+| `register_accident(initial_painted_tooling, operations, request_no, *, registered_by, orderings=None, day=None)` | 登记并封存一宗事故，返回各样品判定与见证顺序 |
+| `add_accident_orderings(accident_id, orderings, request_no)` | 补充先后关系；与原证据不兼容则整次拒绝 |
+| `field_clean_sample(accident_id, sample_ids, actor, request_no)` | 质检员现场验净（须实际在库），解除该事故隔离 |
+| `accident_status(accident_id)` / `list_accidents()` | 事故判定、见证顺序、封存判定、现场验净回执 |
+| `isolation_report()` | 案中每件样品当前是否须隔离及隔离来源 |
+| `sample_loanability(sample_id)` | 库管查询：能否实际领出，不能则给出拦截事故 |
+| `list_isolated_out_samples()` | 需隔离却已借出的样品：持有人 + 交接回执 |
+| `list_detained_samples()` | 因隔离从排期移除、仍在库的样品 |
+
+判定为 `accident.py::analyze` 的纯函数：以（已执行操作集，沾染状态位集）
+为状态做广度优先枚举，至多 12 条操作时状态空间很小；同一函数也产出每件样品的
+两条见证顺序，封存判定与补证后的重算结果都可复跑。
+
+### 可复跑案例
+
+`python3 demo/accident_demo.py` 在全新临时磁盘上演出：同一份接触记录
+（工装验净 + 三次接触）在**不补充**先后关系时三件样品都只是可能串色、全部从
+排期移除；补上「先接触 S1、再验净、再接触 S2/S3」后，S1 确定串色继续隔离，
+S2/S3 确定洁净恢复借用，排期按原预约优先级重排；再演示已借出样品的持有人与
+回执、归还不解除隔离、现场验净只解除本事故（另一宗事故仍隔离）、以及不兼容补
+证整次拒绝。`--json` 另写 `demo/accident_audit.json`。
+
 
 ## 借展测试覆盖（25 项，摘要）
 
