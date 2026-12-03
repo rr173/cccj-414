@@ -1,0 +1,839 @@
+{
+  "A": {
+    "root": "/tmp/craft_A_e1rtthz0",
+    "report": {
+      "ok": true,
+      "findings": [],
+      "advisories": [],
+      "per_order": {
+        "A-ORDER": {
+          "state": "closed",
+          "box_states": {
+            "BOX-0001": "confirmed"
+          },
+          "current_box": "BOX-0001",
+          "first_shipment": "BOX-0001",
+          "findings": []
+        }
+      },
+      "ledger_entries": 9,
+      "ledger_chain_problems": []
+    },
+    "orders": {
+      "A-ORDER": {
+        "state": "closed",
+        "first": "BOX-0001",
+        "boxes": [
+          "BOX-0001"
+        ],
+        "needs": []
+      }
+    },
+    "alerts": [],
+    "ledger": [
+      {
+        "seq": 1,
+        "event": "order_created",
+        "hash": "e0e0e2bcaccd"
+      },
+      {
+        "seq": 2,
+        "event": "weigh",
+        "hash": "3842cd7cbb89"
+      },
+      {
+        "seq": 3,
+        "event": "weigh",
+        "hash": "20be744d2407"
+      },
+      {
+        "seq": 4,
+        "event": "weigh",
+        "hash": "dade07151110"
+      },
+      {
+        "seq": 5,
+        "event": "order_ready",
+        "hash": "f4fa70262ea5"
+      },
+      {
+        "seq": 6,
+        "event": "box_built",
+        "hash": "17c93551b91e"
+      },
+      {
+        "seq": 7,
+        "event": "first_shipment",
+        "hash": "ab475b5ce9e6"
+      },
+      {
+        "seq": 8,
+        "event": "order_closed",
+        "hash": "0f7da993b1ec"
+      },
+      {
+        "seq": 9,
+        "event": "dispatch_attempt",
+        "hash": "9700d32be7dc"
+      }
+    ]
+  },
+  "B": {
+    "root": "/tmp/craft_B_gfi6w9er",
+    "report": {
+      "ok": true,
+      "findings": [],
+      "advisories": [
+        "B-ORDER: box BOX-0001 shipped per endpoint status but the transport receipt reply was never received"
+      ],
+      "per_order": {
+        "B-ORDER": {
+          "state": "closed",
+          "box_states": {
+            "BOX-0001": "shipped_unacked",
+            "BOX-0002": "confirmed"
+          },
+          "current_box": "BOX-0002",
+          "first_shipment": "BOX-0001",
+          "findings": []
+        }
+      },
+      "ledger_entries": 27,
+      "ledger_chain_problems": []
+    },
+    "orders": {
+      "B-ORDER": {
+        "state": "closed",
+        "first": "BOX-0001",
+        "boxes": [
+          "BOX-0001",
+          "BOX-0002"
+        ],
+        "needs": [
+          "sup-0001"
+        ]
+      }
+    },
+    "alerts": [
+      {
+        "kind": "old_usage_unknown",
+        "old_box_id": "BOX-0001",
+        "old_state": "待核",
+        "label_usage_unknown": true,
+        "evidence": "none",
+        "detail": "label may or may not have been consumed",
+        "reason": "correction accepted",
+        "message": "旧包 BOX-0001：待核 (证据=none; label may or may not have been consumed)",
+        "at": "2026-12-03T08:00:17Z"
+      },
+      {
+        "kind": "old_usage_unknown",
+        "old_box_id": "BOX-0001",
+        "old_state": "待核",
+        "label_usage_unknown": true,
+        "evidence": "timeout",
+        "detail": "only a timeout is known; timeout proves nothing",
+        "reason": "sync timeout",
+        "message": "旧包 BOX-0001：待核 (证据=timeout; only a timeout is known; timeout proves nothing)",
+        "at": "2026-12-03T08:00:20Z"
+      },
+      {
+        "kind": "old_shipped",
+        "old_box_id": "BOX-0001",
+        "old_state": "已发",
+        "label_usage_unknown": false,
+        "evidence": "receipt_transport_error",
+        "detail": "endpoint confirmed consumption out-of-band; no reply yet",
+        "reason": "回执端确认标签已被实际收下（旧包已发）",
+        "message": "旧包 BOX-0001：已发 (证据=receipt_transport_error; endpoint confirmed consumption out-of-band; no reply yet)",
+        "at": "2026-12-03T08:00:32Z",
+        "supersedes": "old_usage_unknown"
+      }
+    ],
+    "ledger": [
+      {
+        "seq": 1,
+        "event": "order_created",
+        "hash": "ca27662ab9f1"
+      },
+      {
+        "seq": 2,
+        "event": "weigh",
+        "hash": "922f6744690c"
+      },
+      {
+        "seq": 3,
+        "event": "weigh",
+        "hash": "ae3d162c2530"
+      },
+      {
+        "seq": 4,
+        "event": "weigh",
+        "hash": "0109a6979d89"
+      },
+      {
+        "seq": 5,
+        "event": "order_ready",
+        "hash": "e3ecacda134d"
+      },
+      {
+        "seq": 6,
+        "event": "box_built",
+        "hash": "b3e62d4405c3"
+      },
+      {
+        "seq": 7,
+        "event": "dispatch_attempt",
+        "hash": "94cdda3fc2fa"
+      },
+      {
+        "seq": 8,
+        "event": "correction_accepted",
+        "hash": "ca026cd37c12"
+      },
+      {
+        "seq": 9,
+        "event": "duty_alert",
+        "hash": "237992baee9e"
+      },
+      {
+        "seq": 10,
+        "event": "order_state",
+        "hash": "568d0d8428ae"
+      },
+      {
+        "seq": 11,
+        "event": "duty_alert",
+        "hash": "fc935f7e201b"
+      },
+      {
+        "seq": 12,
+        "event": "receipt_sync_timeout",
+        "hash": "3afb27334801"
+      },
+      {
+        "seq": 13,
+        "event": "receipt_sync_timeout",
+        "hash": "836978faaabc"
+      },
+      {
+        "seq": 14,
+        "event": "receipt_sync_timeout",
+        "hash": "bbbb4b578194"
+      },
+      {
+        "seq": 15,
+        "event": "first_shipment_observed",
+        "hash": "d6d1609069b7"
+      },
+      {
+        "seq": 16,
+        "event": "duty_alert_changed",
+        "hash": "939359677fec"
+      },
+      {
+        "seq": 17,
+        "event": "duty_alert",
+        "hash": "3229271f4b9c"
+      },
+      {
+        "seq": 18,
+        "event": "correction_resolved",
+        "hash": "699ca44c5e0a"
+      },
+      {
+        "seq": 19,
+        "event": "supplement_opened",
+        "hash": "ec40a554a954"
+      },
+      {
+        "seq": 20,
+        "event": "hold_released",
+        "hash": "f339dbbf57e1"
+      },
+      {
+        "seq": 21,
+        "event": "receipt_sync_consumed",
+        "hash": "0af3108ccf78"
+      },
+      {
+        "seq": 22,
+        "event": "replacement_qualified",
+        "hash": "8b7a896d0a7b"
+      },
+      {
+        "seq": 23,
+        "event": "box_built",
+        "hash": "c630d7dd1dab"
+      },
+      {
+        "seq": 24,
+        "event": "supplement_box_built",
+        "hash": "d6f549cfba2a"
+      },
+      {
+        "seq": 25,
+        "event": "supplement_closed",
+        "hash": "b7de2546e947"
+      },
+      {
+        "seq": 26,
+        "event": "order_closed",
+        "hash": "6a8eb4af9c5e"
+      },
+      {
+        "seq": 27,
+        "event": "dispatch_attempt",
+        "hash": "8aee4312e1ee"
+      }
+    ]
+  },
+  "C": {
+    "root": "/tmp/craft_C_0zc9lax5",
+    "report": {
+      "ok": true,
+      "findings": [],
+      "advisories": [],
+      "per_order": {
+        "C-ORDER": {
+          "state": "closed",
+          "box_states": {
+            "BOX-0001": "void_unshipped",
+            "BOX-0002": "confirmed"
+          },
+          "current_box": "BOX-0002",
+          "first_shipment": "BOX-0002",
+          "findings": []
+        }
+      },
+      "ledger_entries": 18,
+      "ledger_chain_problems": []
+    },
+    "orders": {
+      "C-ORDER": {
+        "state": "closed",
+        "first": "BOX-0002",
+        "boxes": [
+          "BOX-0001",
+          "BOX-0002"
+        ],
+        "needs": []
+      }
+    },
+    "alerts": [
+      {
+        "kind": "old_usage_unknown",
+        "old_box_id": "BOX-0001",
+        "old_state": "待核",
+        "label_usage_unknown": true,
+        "evidence": "none",
+        "detail": "label may or may not have been consumed",
+        "reason": "correction accepted",
+        "message": "旧包 BOX-0001：待核 (证据=none; label may or may not have been consumed)",
+        "at": "2026-12-03T08:00:14Z"
+      },
+      {
+        "kind": "old_unshipped",
+        "old_box_id": "BOX-0001",
+        "old_state": "未发",
+        "label_usage_unknown": false,
+        "evidence": "act",
+        "detail": "endpoint explicitly closed label as unused",
+        "reason": "旧端明确关闭旧标签且未使用（旧包未发）",
+        "message": "旧包 BOX-0001：未发 (证据=act; endpoint explicitly closed label as unused)",
+        "at": "2026-12-03T08:00:20Z",
+        "supersedes": "old_usage_unknown"
+      }
+    ],
+    "ledger": [
+      {
+        "seq": 1,
+        "event": "order_created",
+        "hash": "96265e3fe57d"
+      },
+      {
+        "seq": 2,
+        "event": "weigh",
+        "hash": "fe3abcd852fc"
+      },
+      {
+        "seq": 3,
+        "event": "weigh",
+        "hash": "f939c08dad80"
+      },
+      {
+        "seq": 4,
+        "event": "weigh",
+        "hash": "dec072ae39e8"
+      },
+      {
+        "seq": 5,
+        "event": "order_ready",
+        "hash": "6992a13e6229"
+      },
+      {
+        "seq": 6,
+        "event": "box_built",
+        "hash": "1927dbc5a2c8"
+      },
+      {
+        "seq": 7,
+        "event": "correction_accepted",
+        "hash": "a99ee3637d02"
+      },
+      {
+        "seq": 8,
+        "event": "duty_alert",
+        "hash": "0d9c0987b01c"
+      },
+      {
+        "seq": 9,
+        "event": "order_state",
+        "hash": "2ee2020e58ab"
+      },
+      {
+        "seq": 10,
+        "event": "old_label_closed",
+        "hash": "de152f9ebcd2"
+      },
+      {
+        "seq": 11,
+        "event": "correction_resolved",
+        "hash": "a4d73df334e8"
+      },
+      {
+        "seq": 12,
+        "event": "duty_alert_changed",
+        "hash": "e49138b0ae82"
+      },
+      {
+        "seq": 13,
+        "event": "duty_alert",
+        "hash": "66735a3a76f1"
+      },
+      {
+        "seq": 14,
+        "event": "weigh",
+        "hash": "3775602aea2f"
+      },
+      {
+        "seq": 15,
+        "event": "order_ready",
+        "hash": "0a357fa177fa"
+      },
+      {
+        "seq": 16,
+        "event": "box_built",
+        "hash": "2a99f369affe"
+      },
+      {
+        "seq": 17,
+        "event": "order_closed",
+        "hash": "74582d68d134"
+      },
+      {
+        "seq": 18,
+        "event": "dispatch_attempt",
+        "hash": "493e9d36ef74"
+      }
+    ]
+  },
+  "D": {
+    "root": "/tmp/craft_D_0477ray2",
+    "report": {
+      "ok": true,
+      "findings": [],
+      "advisories": [
+        "D-ORDER: box BOX-0001 shipped per endpoint status but the transport receipt reply was never received"
+      ],
+      "per_order": {
+        "D-ORDER": {
+          "state": "closed",
+          "box_states": {
+            "BOX-0001": "shipped_unacked"
+          },
+          "current_box": "BOX-0001",
+          "first_shipment": "BOX-0001",
+          "findings": []
+        },
+        "D-OTHER": {
+          "state": "closed",
+          "box_states": {
+            "BOX-0002": "confirmed"
+          },
+          "current_box": "BOX-0002",
+          "first_shipment": "BOX-0002",
+          "findings": []
+        }
+      },
+      "ledger_entries": 26,
+      "ledger_chain_problems": []
+    },
+    "orders": {
+      "D-ORDER": {
+        "state": "closed",
+        "first": "BOX-0001",
+        "boxes": [
+          "BOX-0001"
+        ],
+        "needs": []
+      },
+      "D-OTHER": {
+        "state": "closed",
+        "first": "BOX-0002",
+        "boxes": [
+          "BOX-0002"
+        ],
+        "needs": []
+      }
+    },
+    "alerts": [
+      {
+        "kind": "old_usage_unknown",
+        "old_box_id": "BOX-0001",
+        "old_state": "待核",
+        "label_usage_unknown": true,
+        "evidence": "none",
+        "detail": "label may or may not have been consumed",
+        "reason": "correction accepted",
+        "message": "旧包 BOX-0001：待核 (证据=none; label may or may not have been consumed)",
+        "at": "2026-12-03T08:00:23Z"
+      },
+      {
+        "kind": "old_shipped",
+        "old_box_id": "BOX-0001",
+        "old_state": "已发",
+        "label_usage_unknown": false,
+        "evidence": "receipt_transport_error",
+        "detail": "endpoint confirmed consumption out-of-band; no reply yet",
+        "reason": "回执端确认标签已被实际收下（旧包已发）",
+        "message": "旧包 BOX-0001：已发 (证据=receipt_transport_error; endpoint confirmed consumption out-of-band; no reply yet)",
+        "at": "2026-12-03T08:00:37Z",
+        "supersedes": "old_usage_unknown"
+      }
+    ],
+    "ledger": [
+      {
+        "seq": 1,
+        "event": "order_created",
+        "hash": "1c8475e0ee03"
+      },
+      {
+        "seq": 2,
+        "event": "weigh",
+        "hash": "3297dcb867dd"
+      },
+      {
+        "seq": 3,
+        "event": "weigh",
+        "hash": "ea00019238f9"
+      },
+      {
+        "seq": 4,
+        "event": "weigh",
+        "hash": "3ba02f550cc8"
+      },
+      {
+        "seq": 5,
+        "event": "order_ready",
+        "hash": "a32a97bf8bea"
+      },
+      {
+        "seq": 6,
+        "event": "order_created",
+        "hash": "89eb602ec887"
+      },
+      {
+        "seq": 7,
+        "event": "weigh",
+        "hash": "52ce37cfb469"
+      },
+      {
+        "seq": 8,
+        "event": "weigh",
+        "hash": "6f56338e3591"
+      },
+      {
+        "seq": 9,
+        "event": "order_ready",
+        "hash": "a45cf1f62aeb"
+      },
+      {
+        "seq": 10,
+        "event": "box_built",
+        "hash": "68bad85f0d8c"
+      },
+      {
+        "seq": 11,
+        "event": "dispatch_attempt",
+        "hash": "206a86c32ba7"
+      },
+      {
+        "seq": 12,
+        "event": "correction_accepted",
+        "hash": "0a8a84588a5e"
+      },
+      {
+        "seq": 13,
+        "event": "duty_alert",
+        "hash": "3449162bc704"
+      },
+      {
+        "seq": 14,
+        "event": "order_state",
+        "hash": "cb210888a8d4"
+      },
+      {
+        "seq": 15,
+        "event": "weigh",
+        "hash": "3c6a84b4b633"
+      },
+      {
+        "seq": 16,
+        "event": "box_built",
+        "hash": "b8cd122837d3"
+      },
+      {
+        "seq": 17,
+        "event": "first_shipment",
+        "hash": "60368efc3974"
+      },
+      {
+        "seq": 18,
+        "event": "order_closed",
+        "hash": "9f1913983eca"
+      },
+      {
+        "seq": 19,
+        "event": "dispatch_attempt",
+        "hash": "6679769de519"
+      },
+      {
+        "seq": 20,
+        "event": "first_shipment_observed",
+        "hash": "9d8f379e8c3b"
+      },
+      {
+        "seq": 21,
+        "event": "duty_alert_changed",
+        "hash": "991f4dc65bae"
+      },
+      {
+        "seq": 22,
+        "event": "duty_alert",
+        "hash": "58f590e8096b"
+      },
+      {
+        "seq": 23,
+        "event": "correction_resolved",
+        "hash": "b14f1526ca92"
+      },
+      {
+        "seq": 24,
+        "event": "hold_released",
+        "hash": "70bb50ab911e"
+      },
+      {
+        "seq": 25,
+        "event": "order_closed",
+        "hash": "41e672b2d7fd"
+      },
+      {
+        "seq": 26,
+        "event": "receipt_sync_consumed",
+        "hash": "d1313462d04e"
+      }
+    ]
+  },
+  "E": {
+    "root": "/tmp/craft_E_joakcmh7",
+    "report": {
+      "ok": true,
+      "findings": [],
+      "advisories": [],
+      "per_order": {
+        "E-ORDER": {
+          "state": "closed",
+          "box_states": {
+            "BOX-0001": "confirmed"
+          },
+          "current_box": "BOX-0001",
+          "first_shipment": "BOX-0001",
+          "findings": []
+        }
+      },
+      "ledger_entries": 14,
+      "ledger_chain_problems": []
+    },
+    "orders": {
+      "E-ORDER": {
+        "state": "closed",
+        "first": "BOX-0001",
+        "boxes": [
+          "BOX-0001"
+        ],
+        "needs": []
+      }
+    },
+    "alerts": [],
+    "ledger": [
+      {
+        "seq": 1,
+        "event": "order_created",
+        "hash": "eb1ecc8905b6"
+      },
+      {
+        "seq": 2,
+        "event": "station_offline",
+        "hash": "97d5ba38cb48"
+      },
+      {
+        "seq": 3,
+        "event": "weigh",
+        "hash": "524c43bdc4f9"
+      },
+      {
+        "seq": 4,
+        "event": "weigh",
+        "hash": "ee7211328846"
+      },
+      {
+        "seq": 5,
+        "event": "weigh",
+        "hash": "8ab5cee716d3"
+      },
+      {
+        "seq": 6,
+        "event": "station_online",
+        "hash": "cb46a5f48152"
+      },
+      {
+        "seq": 7,
+        "event": "reading_replayed",
+        "hash": "faa519c6c604"
+      },
+      {
+        "seq": 8,
+        "event": "reading_replayed",
+        "hash": "cbaadc31a8ec"
+      },
+      {
+        "seq": 9,
+        "event": "reading_replayed",
+        "hash": "d2e4907ff54a"
+      },
+      {
+        "seq": 10,
+        "event": "order_ready",
+        "hash": "0c22002ccff3"
+      },
+      {
+        "seq": 11,
+        "event": "box_built",
+        "hash": "03ac9eda50af"
+      },
+      {
+        "seq": 12,
+        "event": "first_shipment",
+        "hash": "9e10fab0d013"
+      },
+      {
+        "seq": 13,
+        "event": "order_closed",
+        "hash": "09de97ac6d14"
+      },
+      {
+        "seq": 14,
+        "event": "dispatch_attempt",
+        "hash": "06b812df5fb4"
+      }
+    ]
+  },
+  "F": {
+    "root": "/tmp/craft_F_otjk8cao",
+    "report": {
+      "ok": false,
+      "findings": [
+        "F-ORDER: multiple first boxes confirmed: BOX-0001, FAKE-1",
+        "F-ORDER: box FAKE-1 confirmed without accepted receipt"
+      ],
+      "advisories": [],
+      "per_order": {
+        "F-ORDER": {
+          "state": "closed",
+          "box_states": {
+            "BOX-0001": "confirmed",
+            "FAKE-1": "confirmed"
+          },
+          "current_box": "BOX-0001",
+          "first_shipment": "BOX-0001",
+          "findings": [
+            "multiple first boxes confirmed: BOX-0001, FAKE-1",
+            "box FAKE-1 confirmed without accepted receipt"
+          ]
+        }
+      },
+      "ledger_entries": 9,
+      "ledger_chain_problems": []
+    },
+    "orders": {
+      "F-ORDER": {
+        "state": "closed",
+        "first": "BOX-0001",
+        "boxes": [
+          "BOX-0001",
+          "FAKE-1"
+        ],
+        "needs": []
+      }
+    },
+    "alerts": [],
+    "ledger": [
+      {
+        "seq": 1,
+        "event": "order_created",
+        "hash": "5f3ad3d25806"
+      },
+      {
+        "seq": 2,
+        "event": "weigh",
+        "hash": "71d13820e93a"
+      },
+      {
+        "seq": 3,
+        "event": "weigh",
+        "hash": "8574419fb4fb"
+      },
+      {
+        "seq": 4,
+        "event": "weigh",
+        "hash": "6ad72a7f4abb"
+      },
+      {
+        "seq": 5,
+        "event": "order_ready",
+        "hash": "7299085a7169"
+      },
+      {
+        "seq": 6,
+        "event": "box_built",
+        "hash": "c22a70a1632e"
+      },
+      {
+        "seq": 7,
+        "event": "first_shipment",
+        "hash": "c2c4f710c13a"
+      },
+      {
+        "seq": 8,
+        "event": "order_closed",
+        "hash": "70b3a5302010"
+      },
+      {
+        "seq": 9,
+        "event": "dispatch_attempt",
+        "hash": "2b6d8f07d435"
+      }
+    ]
+  }
+}
