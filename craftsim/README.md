@@ -14,16 +14,19 @@ craftsim/
   labels.py     标签池（一次性消耗品）
   supplement.py 补寄需求与补寄标签（原包 / 损坏袋各最多一张）
   ledger.py     只追加、哈希链的账本 + 对账器（只报告、不修复）
-  case.py       订单收敛主流程（R1–R13）
+  case.py       订单收敛主流程（R1–R13）+ 借展/押金 Sandbox 委托
   loan.py       展务库借展周转：到库登记 / 预约排期 / 领样 / 归还 / 营业日
+                + 借展押金担保账户（开户 / 出资 / 范围覆盖 / 退款 / 赔付扣款）
   state.py      快照与重建
 demo/
   demo_cases.py          A–F 六个场景的人读演示（--json 输出审计轨迹）
   loan_demo.py           借展周转三场景（领样影响他单 / 逾期 / 分件归还）
+  deposit_demo.py        押金结算可复跑财务案例（同额两出资退款对比 + 赔付后担保核对）
   convergence_matrix.py  状态收敛矩阵
 cases/
   test_core.py           46 个行为测试
   test_loan.py           25 个借展周转测试
+  test_deposit.py        25 个押金担保结算测试（含与穷举参考一致的扣款算法对照、多进程并发）
   run.py                 无 pytest 环境下的运行器
 ```
 
@@ -33,9 +36,13 @@ cases/
 python3 demo/demo_cases.py            # 六个场景
 python3 demo/demo_cases.py --json     # 另写 demo/audit_trail.json
 python3 demo/loan_demo.py             # 借展周转三个场景
+python3 demo/deposit_demo.py          # 押金结算财务案例（内置断言；--json 写 deposit_audit.json）
 python3 demo/convergence_matrix.py    # 旧包判定 × 更正的收敛矩阵
 python3 cases/run.py cases/test_core.py
 python3 cases/run.py cases/test_loan.py
+python3 cases/run.py cases/test_deposit.py
+# 一次性跑全部 96 个测试:
+python3 cases/run.py cases/test_core.py cases/test_loan.py cases/test_deposit.py
 ```
 
 ## 关键语义
@@ -137,8 +144,8 @@ receipt_lost / shipped_unacked / confirmed`。
 | `register_arrival(box, [{bag_id,sample_id,category}], request_no)` | 整箱到库登记 |
 | `submit_loan(borrower, start, return, [{booth_id,categories}], request_no)` | 提交预约并立即重排 |
 | `cancel_loan(loan_id, request_no)` | 取消未领预约 |
-| `pickup_loan(loan_id, [{booth_id,sample_id}], request_no)` | 开始日整单领样，写交接回执 |
-| `return_loan_samples(loan_id, [sample_id], request_no)` | 按回执分件归还 |
+| `pickup_loan(loan_id, [{booth_id,sample_id}], request_no)` | 开始日整单领样，写交接回执（担保单额外校验上限与覆盖） |
+| `return_loan_samples(loan_id, [sample_id], request_no, compensations=None)` | 按回执分件归还；担保单传每件最终赔付（分）即触发押金扣款结算 |
 | `advance_business_day(request_no, steps=1)` | 单向推进营业日（失约 / 逾期判定） |
 | `list_loans(status=None)` / `loan_status(loan_id)` | 查各单已排上 / 候补 |
 | `list_handover_receipts(include_returned=True)` | 查交接回执 |
@@ -146,8 +153,113 @@ receipt_lost / shipped_unacked / confirmed`。
 | `loan_audit()` / `report()["loan"]` | 借展不变量审计 |
 
 **幂等**：写操作用请求号重送——同号同内容返回原结果，同号改内容拒绝。
-所有变更在一把进程锁内校验后单次原子落盘（tmp+fsync+rename），重启后
-`Sandbox.from_snapshot` 经由同一磁盘恢复，请求号记录一并保留。
+所有变更在一把进程内锁 + 磁盘 `flock` 内校验后，每次写操作在锁内从磁盘
+重读权威文档再做单次原子落盘（tmp+fsync+rename），重启后
+`Sandbox.from_snapshot` 经由同一磁盘恢复，请求号记录一并保留；线程与多进程
+并发都等价于某个逐笔办理顺序，实物状态与对应款项在同一份文档里一次提交，
+不会只办成一边。
+
+## 借展押金结算（担保账户，loan deposit guarantee）
+
+同一轮巡展的数笔借展可由不同赞助方共同出押金，且有的赞助方只为其中几笔
+担保。`LoanDesk` 在原借展流程之上增加**担保账户**层；所有款项本地模拟、
+一律**整数分**记账（金额参数拒绝浮点数与布尔值）。未纳入账户的借展流程
+完全不变。
+
+### 生命周期与硬规则
+
+1. **开户 `open_guarantee_account(loan_ids, caps, request_no)`**：领样前把一组
+   **未跨过开始日**（`start_day >= today`）的 `scheduled`/`waitlist` 预约纳入
+   同一账户；同时登记账户可担保的样品编号与每件**正整数赔付上限**（分）。
+   样品须已到库登记；每单只能加入一个账户（`Loan.account_id` 反查）；
+   **开户后成员组与上限表固定**，没有增删/改上限的入口。
+2. **登记出资 `register_contribution(account_id, contrib_id, sponsor,
+   amount_cents, loan_ids, request_no)`**：逐笔登记账户内**唯一**出资编号、
+   出资方（即退款收款方）、正整数金额与**固定担保范围**（一个或多个账户成员
+   借展单）。同一出资款可在范围内分给多单，一单也可由多笔款共同担保；范围
+   登记后不可改。
+3. **领样门禁**：账户内预约仍走原 `pickup_loan` 整单交接；额外要求——
+   * 实际交出的每件样品都必须在账户上限表中，否则整单拒绝、无回执、无部分交接；
+   * 以每件上限为该单的赔付需求，用**范围约束最大流**判定：账户内各笔出资的
+     `剩余 = 登记额 − 已退 − 已扣赔付` 能否在各自担保范围的边上，同时覆盖
+     **本次新交出的全部样品 + 账户内此前尚未归还的全部样品**。
+   可行即交接；`HandoverReceipt` 快照 `account_id` 与当时上限。未领样预约
+   不在任何回执上，因此不占款。覆盖安排每次实时求解，**担保留额可在合资格
+   出资间重新安排**（查询接口返回一套可行分配，仅作对账展示，不作冻结）。
+4. **退款 `refund_contribution(account_id, contrib_id, amount_cents,
+   request_no)`**：把指定金额退回原出资方并写 `RefundRecord`（含收款方）。
+   退款后对当前在外件重跑范围覆盖流，不满足则**整笔拒绝**并给出该笔当前
+   单独最大安全退款额；即使账户总余额足够，也逐笔考虑其担保范围。
+   `contribution_status(...)["max_refundable_cents"]` 用二分求该笔单独最多
+   能退的整数分。
+5. **赔付归还 `return_loan_samples(loan_id, ids, request_no,
+   compensations={sid: 最终赔付分})`**（或 `settle_guaranteed_return(loan_id,
+   [{"sample_id","compensation"}], request_no)`）：库管给出本次收回样品与每件
+   最终赔付额，完好件填 `0`，且 `0 <= 赔付 <= 该件上限`。归还后该件上限占用
+   立即释放，赔付从担保该单的出资中**实际扣除**（`DeductionLine` 逐笔留痕，
+   汇总回 `contrib.deducted`），并要求剩余余额仍覆盖其余在外件。
+6. **扣款优先级（确定性）**：同一笔归还内，槽位顺序为
+   **样品编号字典序升序 → 该单合资格出资的登记序号 `seq` 升序**。每个槽位
+   的扣款以"该件尚未支付赔付额"和"该出资剩余"为上限，取**仍能付清本批全部
+   赔付且保住其余在外担保的最大值**：以联合可行性流（本批赔付需求只能走尚未
+   确定的优先槽位边；其余在外件上限走全部范围边；出资余额为源容量）为预言机，
+   先取一个可行锚点流，再在投影整数区间上二分上界。该贪心结果与小规模实例的
+   全穷举字典序最大向量在 `cases/test_deposit.py` 的随机对照测试中完全一致
+   （另在 `/tmp` 原型做过 9000+ 随机实例核对）。
+7. **追溯与查询**：
+   * `list_guarantee_accounts()` / `guarantee_account(aid)`：账户全貌、上限、
+     各出资剩余/已退/已扣/最大可退、当前覆盖与可行分配；
+   * `contribution_status(aid, cid)`：单笔出资余额、单独最大可退、退款与
+     扣款明细；
+   * `list_contribution_refunds(aid=None)`：已退金额与收款方；
+   * `receipt_guarantee_query(receipt_id)`：凭交接回执查每件在外担保（上限）
+     与已扣赔付的来源（出资编号、金额、优先级、归还单）。
+   归还始终追溯原交接回执；同一实物归还后再次借出，按新交接回执单独计算。
+8. **审计**：`LoanDesk.audit()` 增加账户成员/反查一致性、上限与金额正整数、
+   `登记额 = 已退 + 已扣 + 剩余`、退款/扣款流水汇总、每笔归还"赔付额 = 各
+   扣款来源之和"、以及当前范围覆盖可行性等不变量；`sb.report()["ok"]` 一并
+   包含。
+
+### 接口一览（Sandbox 委托；写操作均带 request_no）
+
+| 方法 | 作用 |
+|---|---|
+| `open_guarantee_account(loan_ids, caps, request_no)` | 开户：固定成员组 + 样品赔付上限（分） |
+| `register_contribution(aid, cid, sponsor, amount_cents, loan_ids, request_no)` | 登记一笔固定范围出资 |
+| `refund_contribution(aid, cid, amount_cents, request_no)` | 提前退款；覆盖不足整笔拒绝 |
+| `return_loan_samples(loan_id, ids, request_no, compensations=...)` | 归还并按优先级结算赔付扣款 |
+| `settle_guaranteed_return(loan_id, items, request_no)` | 上一行的 `[{"sample_id","compensation"}]` 形式 |
+| `guarantee_account(aid)` / `list_guarantee_accounts()` | 账户与覆盖全貌 |
+| `contribution_status(aid, cid)` | 出资剩多少钱、单独最多退多少、流水 |
+| `list_contribution_refunds(aid=None)` | 已退金额与收款方 |
+| `receipt_guarantee_query(receipt_id)` | 凭回执查在外担保与扣款来源 |
+
+财务入口另有同义名 `open_deposit_account / register_deposit_contribution /
+refund_deposit / deposit_account / deposit_status / list_deposit_refunds /
+receipt_deposit_query`（`LoanDesk` 上同名别名亦可直接调用）。
+
+### 可复跑财务案例
+
+`python3 demo/deposit_demo.py` 在全新临时磁盘上演出并以断言核对：
+
+* 五件样品、三笔同窗口借展组成一个账户；C1（5000 分，担保甲+乙，且是乙展
+  S2 上限 4000 的唯一担保款）、C2（12000 分，仅担保甲）、C3（4000 分，仅
+  担保丙 S4 上限 3000）。领样后各笔单独最大可退为 C1=1000、C2=2000、
+  C3=1000。
+* **同一金额 1500 分从两笔不同出资退款**：从 C1 退被整笔拒绝（提示最大安全
+  1000），从 C2 退成功（剩余 10500，退款后仍覆盖全部在外件）——账户总余额
+  足够也不能跨范围调剂。
+* 甲展归还 S1（最终赔付 1000）与 S3（4000）：按优先级 S1 的 1000 扣 C1；
+  C1 剩余 4000 必须留给独保的 S2，故 S3 的 4000 最大安全扣款在 C1 槽位为 0，
+  改由 C2 承担。赔付后其余在外件 S2(4000)+S4(3000)=7000 仍足额覆盖；
+  重启后款项/实物一致、请求号重放原结果。
+
+`cases/test_deposit.py`（25 项）覆盖开户/出资门禁、范围覆盖原子拒绝、同额
+退款对比、最大安全拆分、字典序×登记序、分件归还来源汇总、零赔付、再借新
+回执、请求号幂等/改内容拒绝/失败不占号、重启恢复、线程并发线性化，以及
+**6 个独立进程对同一磁盘并发退款**（24 笔 100 分请求在 C3 的 1000 分安全
+退款边界上恰好 10 笔成功、14 笔拒绝，新进程读到的终态与审计一致）；扣款
+贪心另与小规模实例的全穷举字典序最大向量随机对照一致。
 
 ## 借展测试覆盖（25 项，摘要）
 

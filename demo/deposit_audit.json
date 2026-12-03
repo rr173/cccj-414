@@ -1,0 +1,290 @@
+{
+  "unit": "integer cents (分)",
+  "scenarios": {
+    "refund_comparison": {
+      "same_amount_cents": 1500,
+      "branches": {
+        "C1": {
+          "contrib": "C1",
+          "sponsor": "北方赞助方",
+          "requested": 1500,
+          "max_refundable_before": 1000,
+          "rejected": true,
+          "safe_refund": 1000,
+          "safe_result": {
+            "refund_id": "RFND-0001",
+            "account_id": "GAC-0001",
+            "contrib_id": "C1",
+            "sponsor": "北方赞助方",
+            "payee": "北方赞助方",
+            "amount_cents": 1000,
+            "day": "2026-12-04",
+            "refunded_total_cents": 1000,
+            "remaining_cents": 4000,
+            "max_refundable_cents": 0,
+            "coverage": {
+              "account_id": "GAC-0001",
+              "covered": true,
+              "required_cents": 18000,
+              "balance_cents": 20000,
+              "obligations": [
+                {
+                  "sample_id": "S1",
+                  "loan_id": "LOAN-0001",
+                  "cap_cents": 6000
+                },
+                {
+                  "sample_id": "S2",
+                  "loan_id": "LOAN-0002",
+                  "cap_cents": 4000
+                },
+                {
+                  "sample_id": "S3",
+                  "loan_id": "LOAN-0001",
+                  "cap_cents": 5000
+                },
+                {
+                  "sample_id": "S4",
+                  "loan_id": "LOAN-0003",
+                  "cap_cents": 3000
+                }
+              ],
+              "feasible_allocation": {
+                "S1": [
+                  {
+                    "contrib_id": "C2",
+                    "amount": 6000
+                  }
+                ],
+                "S3": [
+                  {
+                    "contrib_id": "C2",
+                    "amount": 5000
+                  }
+                ],
+                "S2": [
+                  {
+                    "contrib_id": "C1",
+                    "amount": 4000
+                  }
+                ],
+                "S4": [
+                  {
+                    "contrib_id": "C3",
+                    "amount": 3000
+                  }
+                ]
+              }
+            }
+          },
+          "refunds": [
+            {
+              "refund_id": "RFND-0001",
+              "account_id": "GAC-0001",
+              "contrib_id": "C1",
+              "sponsor": "北方赞助方",
+              "payee": "北方赞助方",
+              "amount": 1000,
+              "day": "2026-12-04",
+              "at": "2026-12-03T08:01:00Z"
+            }
+          ],
+          "audit_ok": true
+        },
+        "C2": {
+          "contrib": "C2",
+          "sponsor": "南方赞助方",
+          "requested": 1500,
+          "max_refundable_before": 2000,
+          "accepted": true,
+          "result": {
+            "refund_id": "RFND-0001",
+            "account_id": "GAC-0001",
+            "contrib_id": "C2",
+            "sponsor": "南方赞助方",
+            "payee": "南方赞助方",
+            "amount_cents": 1500,
+            "day": "2026-12-04",
+            "refunded_total_cents": 1500,
+            "remaining_cents": 10500,
+            "max_refundable_cents": 500,
+            "coverage": {
+              "account_id": "GAC-0001",
+              "covered": true,
+              "required_cents": 18000,
+              "balance_cents": 19500,
+              "obligations": [
+                {
+                  "sample_id": "S1",
+                  "loan_id": "LOAN-0001",
+                  "cap_cents": 6000
+                },
+                {
+                  "sample_id": "S2",
+                  "loan_id": "LOAN-0002",
+                  "cap_cents": 4000
+                },
+                {
+                  "sample_id": "S3",
+                  "loan_id": "LOAN-0001",
+                  "cap_cents": 5000
+                },
+                {
+                  "sample_id": "S4",
+                  "loan_id": "LOAN-0003",
+                  "cap_cents": 3000
+                }
+              ],
+              "feasible_allocation": {
+                "S1": [
+                  {
+                    "contrib_id": "C1",
+                    "amount": 1000
+                  },
+                  {
+                    "contrib_id": "C2",
+                    "amount": 5000
+                  }
+                ],
+                "S3": [
+                  {
+                    "contrib_id": "C2",
+                    "amount": 5000
+                  }
+                ],
+                "S2": [
+                  {
+                    "contrib_id": "C1",
+                    "amount": 4000
+                  }
+                ],
+                "S4": [
+                  {
+                    "contrib_id": "C3",
+                    "amount": 3000
+                  }
+                ]
+              }
+            }
+          },
+          "refunds": [
+            {
+              "refund_id": "RFND-0001",
+              "account_id": "GAC-0001",
+              "contrib_id": "C2",
+              "sponsor": "南方赞助方",
+              "payee": "南方赞助方",
+              "amount": 1500,
+              "day": "2026-12-04",
+              "at": "2026-12-03T08:01:00Z"
+            }
+          ],
+          "audit_ok": true
+        }
+      }
+    },
+    "return_settlement": {
+      "root": "/tmp/craft_deposit_return_5tossv3j",
+      "account_id": "GAC-0001",
+      "receipt_id": "RCP-0001",
+      "return_id": "RET-0001",
+      "deductions": [
+        {
+          "priority": 1,
+          "sample_id": "S1",
+          "contrib_id": "C1",
+          "sponsor": "北方赞助方",
+          "contrib_seq": 1,
+          "amount_cents": 1000
+        },
+        {
+          "priority": 4,
+          "sample_id": "S3",
+          "contrib_id": "C2",
+          "sponsor": "南方赞助方",
+          "contrib_seq": 2,
+          "amount_cents": 4000
+        }
+      ],
+      "post_coverage": {
+        "account_id": "GAC-0001",
+        "covered": true,
+        "required_cents": 7000,
+        "balance_cents": 16000,
+        "obligations": [
+          {
+            "sample_id": "S2",
+            "loan_id": "LOAN-0002",
+            "cap_cents": 4000
+          },
+          {
+            "sample_id": "S4",
+            "loan_id": "LOAN-0003",
+            "cap_cents": 3000
+          }
+        ],
+        "feasible_allocation": {
+          "S2": [
+            {
+              "contrib_id": "C1",
+              "amount": 4000
+            }
+          ],
+          "S4": [
+            {
+              "contrib_id": "C3",
+              "amount": 3000
+            }
+          ]
+        }
+      },
+      "after": {
+        "C1": {
+          "contrib_id": "C1",
+          "seq": 1,
+          "sponsor": "北方赞助方",
+          "payee": "北方赞助方",
+          "amount_cents": 5000,
+          "refunded_cents": 0,
+          "deducted_cents": 1000,
+          "remaining_cents": 4000,
+          "guarantees": [
+            "LOAN-0001",
+            "LOAN-0002"
+          ],
+          "max_refundable_cents": 0
+        },
+        "C2": {
+          "contrib_id": "C2",
+          "seq": 2,
+          "sponsor": "南方赞助方",
+          "payee": "南方赞助方",
+          "amount_cents": 12000,
+          "refunded_cents": 0,
+          "deducted_cents": 4000,
+          "remaining_cents": 8000,
+          "guarantees": [
+            "LOAN-0001"
+          ],
+          "max_refundable_cents": 8000
+        },
+        "C3": {
+          "contrib_id": "C3",
+          "seq": 3,
+          "sponsor": "绣艺基金",
+          "payee": "绣艺基金",
+          "amount_cents": 4000,
+          "refunded_cents": 0,
+          "deducted_cents": 0,
+          "remaining_cents": 4000,
+          "guarantees": [
+            "LOAN-0003"
+          ],
+          "max_refundable_cents": 1000
+        }
+      },
+      "receipt_query_total": 5000,
+      "restart_ok": true
+    }
+  }
+}

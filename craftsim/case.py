@@ -1510,18 +1510,135 @@ class Sandbox:
         return result
 
     def return_loan_samples(self, loan_id: str, sample_ids: List[str],
-                            request_no: str) -> dict:
-        """按原回执分件归还; 只有该笔借展尚未归还的样品能办理, 归还当天可再借."""
+                            request_no: str,
+                            compensations: Optional[Dict[str, int]] = None) -> dict:
+        """按原回执分件归还; 只有该笔借展尚未归还的样品能办理, 归还当天可再借.
+
+        担保账户内的借展可传 ``compensations={sample_id: 最终赔付分}``
+        (完好件填 0, 不得超过该件登记上限); 系统按规定优先级从各笔出资实际扣款
+        并保证其余在外样品仍有足额担保.
+        """
         try:
-            result = self.loan_desk.return_samples(request_no, loan_id, sample_ids)
+            result = self.loan_desk.return_samples(
+                request_no, loan_id, sample_ids, compensations)
         except LoanConflict as exc:
             raise Conflict(str(exc)) from exc
         self.ledger.append("loan_return", {
             "request_no": request_no, "loan_id": loan_id,
             "return_id": result["return_id"], "returned": result["returned"],
             "loan_status": result["loan_status"],
+            "compensations": result.get("compensations"),
+            "deductions": result.get("deductions"),
         })
         return result
+
+    def settle_guaranteed_return(self, loan_id: str, items: List[dict],
+                                 request_no: str) -> dict:
+        """担保单归还: items=[{"sample_id", "compensation"(分)}] 一次办结实物归还与扣款."""
+        try:
+            result = self.loan_desk.settle_guaranteed_return(request_no, loan_id, items)
+        except LoanConflict as exc:
+            raise Conflict(str(exc)) from exc
+        self.ledger.append("loan_guaranteed_return", {
+            "request_no": request_no, "loan_id": loan_id,
+            "return_id": result["return_id"],
+            "compensations": result.get("compensations"),
+            "deductions": result.get("deductions"),
+        })
+        return result
+
+    # ---- 借展押金担保账户 (deposit guarantee accounts) --------------------
+    def open_guarantee_account(self, loan_ids: List[str], caps: Dict[str, int],
+                               request_no: str) -> dict:
+        """开户: 把一组未跨过开始日的已排上/候补预约纳入同一担保账户,
+        同时登记账户可担保样品编号与各件正整数赔付上限(分). 组与上限固定."""
+        try:
+            result = self.loan_desk.open_guarantee_account(request_no, loan_ids, caps)
+        except LoanConflict as exc:
+            raise Conflict(str(exc)) from exc
+        self.ledger.append("loan_guarantee_account_opened", {
+            "request_no": request_no, "account_id": result["account_id"],
+            "loan_ids": result["loan_ids"], "caps_cents": result["caps_cents"],
+        })
+        return result
+
+    def register_contribution(self, account_id: str, contrib_id: str, sponsor: str,
+                              amount_cents: int, loan_ids: List[str],
+                              request_no: str) -> dict:
+        """逐笔登记出资: 账户内唯一出资编号、出资方、正整数金额(分)与固定担保范围."""
+        try:
+            result = self.loan_desk.register_contribution(
+                request_no, account_id, contrib_id, sponsor, amount_cents, loan_ids)
+        except LoanConflict as exc:
+            raise Conflict(str(exc)) from exc
+        self.ledger.append("loan_contribution_registered", {
+            "request_no": request_no, "account_id": account_id,
+            "contrib_id": contrib_id, "sponsor": sponsor,
+            "amount_cents": amount_cents, "guarantees": loan_ids,
+        })
+        return result
+
+    def refund_contribution(self, account_id: str, contrib_id: str,
+                             amount_cents: int, request_no: str) -> dict:
+        """提前向原出资方退回某笔出资的多余款项; 退款后仍须足额覆盖在外样品,
+        否则整笔拒绝."""
+        try:
+            result = self.loan_desk.refund_contribution(
+                request_no, account_id, contrib_id, amount_cents)
+        except LoanConflict as exc:
+            raise Conflict(str(exc)) from exc
+        self.ledger.append("loan_contribution_refunded", {
+            "request_no": request_no, "account_id": account_id,
+            "contrib_id": contrib_id, "amount_cents": amount_cents,
+            "refund_id": result["refund_id"], "payee": result["payee"],
+        })
+        return result
+
+    def list_guarantee_accounts(self) -> List[dict]:
+        return self.loan_desk.list_guarantee_accounts()
+
+    def guarantee_account(self, account_id: str) -> dict:
+        return self.loan_desk.guarantee_account(account_id)
+
+    def contribution_status(self, account_id: str, contrib_id: str) -> dict:
+        """查某笔出资剩多少钱、单独最多能退多少, 以及退款/扣款明细."""
+        return self.loan_desk.contribution_status(account_id, contrib_id)
+
+    def list_contribution_refunds(self, account_id: Optional[str] = None) -> List[dict]:
+        """查已退金额及收款方."""
+        return self.loan_desk.list_refunds(account_id)
+
+    def receipt_guarantee_query(self, receipt_id: str) -> dict:
+        """凭交接回执查在外担保与已扣赔付的来源."""
+        return self.loan_desk.receipt_guarantee_query(receipt_id)
+
+    # ---- 财务入口同义名 (deposit 叫法; 与上面的担保账户 API 完全同语义) ----
+    def open_deposit_account(self, loan_ids: List[str], caps: Dict[str, int],
+                             request_no: str) -> dict:
+        return self.open_guarantee_account(loan_ids, caps, request_no)
+
+    def register_deposit_contribution(self, account_id: str, contrib_id: str,
+                                       sponsor: str, amount_cents: int,
+                                       loan_ids: List[str], request_no: str) -> dict:
+        return self.register_contribution(account_id, contrib_id, sponsor,
+                                          amount_cents, loan_ids, request_no)
+
+    def refund_deposit(self, account_id: str, contrib_id: str,
+                        amount_cents: int, request_no: str) -> dict:
+        return self.refund_contribution(account_id, contrib_id, amount_cents,
+                                         request_no)
+
+    def deposit_account(self, account_id: str) -> dict:
+        return self.guarantee_account(account_id)
+
+    def deposit_status(self, account_id: str, contrib_id: str) -> dict:
+        return self.contribution_status(account_id, contrib_id)
+
+    def list_deposit_refunds(self, account_id: Optional[str] = None) -> List[dict]:
+        return self.list_contribution_refunds(account_id)
+
+    def receipt_deposit_query(self, receipt_id: str) -> dict:
+        return self.receipt_guarantee_query(receipt_id)
 
     def advance_business_day(self, request_no: str, steps: int = 1) -> dict:
         """营业日单向推进; 跨过开始日未领的预约失约, 到期未还样品移出规划可用量."""

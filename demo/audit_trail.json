@@ -1,6 +1,6 @@
 {
   "A": {
-    "root": "/tmp/craft_A_e1rtthz0",
+    "root": "/tmp/craft_A_yen5yzu6",
     "report": {
       "ok": true,
       "findings": [],
@@ -17,7 +17,17 @@
         }
       },
       "ledger_entries": 9,
-      "ledger_chain_problems": []
+      "ledger_chain_problems": [],
+      "loan": {
+        "today": "2026-12-03",
+        "samples": 0,
+        "loans": 0,
+        "receipts": 0,
+        "returns": 0,
+        "accounts": 0,
+        "findings": [],
+        "ok": true
+      }
     },
     "orders": {
       "A-ORDER": {
@@ -79,7 +89,7 @@
     ]
   },
   "B": {
-    "root": "/tmp/craft_B_gfi6w9er",
+    "root": "/tmp/craft_B_wlnctoxz",
     "report": {
       "ok": true,
       "findings": [],
@@ -99,7 +109,17 @@
         }
       },
       "ledger_entries": 27,
-      "ledger_chain_problems": []
+      "ledger_chain_problems": [],
+      "loan": {
+        "today": "2026-12-03",
+        "samples": 0,
+        "loans": 0,
+        "receipts": 0,
+        "returns": 0,
+        "accounts": 0,
+        "findings": [],
+        "ok": true
+      }
     },
     "orders": {
       "B-ORDER": {
@@ -289,7 +309,7 @@
     ]
   },
   "C": {
-    "root": "/tmp/craft_C_0zc9lax5",
+    "root": "/tmp/craft_C__tkacw1l",
     "report": {
       "ok": true,
       "findings": [],
@@ -307,7 +327,17 @@
         }
       },
       "ledger_entries": 18,
-      "ledger_chain_problems": []
+      "ledger_chain_problems": [],
+      "loan": {
+        "today": "2026-12-03",
+        "samples": 0,
+        "loans": 0,
+        "receipts": 0,
+        "returns": 0,
+        "accounts": 0,
+        "findings": [],
+        "ok": true
+      }
     },
     "orders": {
       "C-ORDER": {
@@ -439,18 +469,16 @@
     ]
   },
   "D": {
-    "root": "/tmp/craft_D_0477ray2",
+    "root": "/tmp/craft_D_2tw3s3fb",
     "report": {
       "ok": true,
       "findings": [],
-      "advisories": [
-        "D-ORDER: box BOX-0001 shipped per endpoint status but the transport receipt reply was never received"
-      ],
+      "advisories": [],
       "per_order": {
         "D-ORDER": {
           "state": "closed",
           "box_states": {
-            "BOX-0001": "shipped_unacked"
+            "BOX-0001": "confirmed"
           },
           "current_box": "BOX-0001",
           "first_shipment": "BOX-0001",
@@ -466,8 +494,18 @@
           "findings": []
         }
       },
-      "ledger_entries": 26,
-      "ledger_chain_problems": []
+      "ledger_entries": 25,
+      "ledger_chain_problems": [],
+      "loan": {
+        "today": "2026-12-03",
+        "samples": 0,
+        "loans": 0,
+        "receipts": 0,
+        "returns": 0,
+        "accounts": 0,
+        "findings": [],
+        "ok": true
+      }
     },
     "orders": {
       "D-ORDER": {
@@ -504,11 +542,11 @@
         "old_box_id": "BOX-0001",
         "old_state": "已发",
         "label_usage_unknown": false,
-        "evidence": "receipt_transport_error",
-        "detail": "endpoint confirmed consumption out-of-band; no reply yet",
-        "reason": "回执端确认标签已被实际收下（旧包已发）",
-        "message": "旧包 BOX-0001：已发 (证据=receipt_transport_error; endpoint confirmed consumption out-of-band; no reply yet)",
-        "at": "2026-12-03T08:00:37Z",
+        "evidence": "receipt_ok",
+        "detail": "valid receipt rcpt-0003",
+        "reason": "迟到的有效运输回执",
+        "message": "旧包 BOX-0001：已发 (证据=receipt_ok; valid receipt rcpt-0003)",
+        "at": "2026-12-03T08:00:36Z",
         "supersedes": "old_usage_unknown"
       }
     ],
@@ -610,43 +648,38 @@
       },
       {
         "seq": 20,
-        "event": "first_shipment_observed",
-        "hash": "9d8f379e8c3b"
+        "event": "duty_alert_changed",
+        "hash": "233aa29560de"
       },
       {
         "seq": 21,
-        "event": "duty_alert_changed",
-        "hash": "991f4dc65bae"
+        "event": "duty_alert",
+        "hash": "61884f18d883"
       },
       {
         "seq": 22,
-        "event": "duty_alert",
-        "hash": "58f590e8096b"
+        "event": "correction_resolved",
+        "hash": "8f6a88b352f4"
       },
       {
         "seq": 23,
-        "event": "correction_resolved",
-        "hash": "b14f1526ca92"
+        "event": "hold_released",
+        "hash": "1f61b64f7de0"
       },
       {
         "seq": 24,
-        "event": "hold_released",
-        "hash": "70bb50ab911e"
+        "event": "order_closed",
+        "hash": "da5e43560796"
       },
       {
         "seq": 25,
-        "event": "order_closed",
-        "hash": "41e672b2d7fd"
-      },
-      {
-        "seq": 26,
-        "event": "receipt_sync_consumed",
-        "hash": "d1313462d04e"
+        "event": "late_receipt",
+        "hash": "abccac3f5e9b"
       }
     ]
   },
   "E": {
-    "root": "/tmp/craft_E_joakcmh7",
+    "root": "/tmp/craft_E_7ugxs9eb",
     "report": {
       "ok": true,
       "findings": [],
@@ -663,7 +696,17 @@
         }
       },
       "ledger_entries": 14,
-      "ledger_chain_problems": []
+      "ledger_chain_problems": [],
+      "loan": {
+        "today": "2026-12-03",
+        "samples": 0,
+        "loans": 0,
+        "receipts": 0,
+        "returns": 0,
+        "accounts": 0,
+        "findings": [],
+        "ok": true
+      }
     },
     "orders": {
       "E-ORDER": {
@@ -750,7 +793,7 @@
     ]
   },
   "F": {
-    "root": "/tmp/craft_F_otjk8cao",
+    "root": "/tmp/craft_F_al56q0h0",
     "report": {
       "ok": false,
       "findings": [
@@ -774,7 +817,17 @@
         }
       },
       "ledger_entries": 9,
-      "ledger_chain_problems": []
+      "ledger_chain_problems": [],
+      "loan": {
+        "today": "2026-12-03",
+        "samples": 0,
+        "loans": 0,
+        "receipts": 0,
+        "returns": 0,
+        "accounts": 0,
+        "findings": [],
+        "ok": true
+      }
     },
     "orders": {
       "F-ORDER": {
