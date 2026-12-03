@@ -15,22 +15,27 @@ craftsim/
   supplement.py 补寄需求与补寄标签（原包 / 损坏袋各最多一张）
   ledger.py     只追加、哈希链的账本 + 对账器（只报告、不修复）
   case.py       订单收敛主流程（R1–R13）
+  loan.py       展务库借展周转：到库登记 / 预约排期 / 领样 / 归还 / 营业日
   state.py      快照与重建
 demo/
   demo_cases.py          A–F 六个场景的人读演示（--json 输出审计轨迹）
+  loan_demo.py           借展周转三场景（领样影响他单 / 逾期 / 分件归还）
   convergence_matrix.py  状态收敛矩阵
 cases/
   test_core.py           46 个行为测试
+  test_loan.py           25 个借展周转测试
   run.py                 无 pytest 环境下的运行器
 ```
 
 ## 运行
 
 ```bash
-python demo/demo_cases.py            # 六个场景
-python demo/demo_cases.py --json     # 另写 demo/audit_trail.json
-python demo/convergence_matrix.py    # 旧包判定 × 更正的收敛矩阵
-python cases/run.py cases/test_core.py
+python3 demo/demo_cases.py            # 六个场景
+python3 demo/demo_cases.py --json     # 另写 demo/audit_trail.json
+python3 demo/loan_demo.py             # 借展周转三个场景
+python3 demo/convergence_matrix.py    # 旧包判定 × 更正的收敛矩阵
+python3 cases/run.py cases/test_core.py
+python3 cases/run.py cases/test_loan.py
 ```
 
 ## 关键语义
@@ -95,3 +100,62 @@ receipt_lost / shipped_unacked / confirmed`。
 同订单禁止“首次发新版 + 旧包有效回执”（含迟到回执送达）；无关订单不受阻；
 一次性标签不可复用、不可跨箱；装箱版本容量；账本链与重放确定性；
 对账能发现伪造的重复首发包/多目标补寄标签；快照重启后收敛一致。
+
+## 借展周转（loan.py，展务库）
+
+样品实际寄出并到达展务库后，由独立的 `LoanDesk`（自带磁盘 `loan_desk/`、
+进程锁与请求号幂等）管理到库后的借展周转。原有寄出 / 对账流程完全不变。
+
+### 关键语义
+
+* **到库登记**：只接受**已确认实际寄出的首发箱**（`confirmed`，或端点磁盘
+  证实消费的 `shipped_unacked`；含以更正版实际首发的箱，其 role 为
+  first/revision）。整箱一次登记，为每个袋指定样品编号与品类；每袋只能
+  入库一次，样品编号全库唯一，整箱成功后才可借展。
+* **预约**：借展人给开始日、归还日和若干展位，每个展位列出可接受品类。
+  一件实物从开始日到归还日前一天 `[start, return)` 服务同一展位；同一件
+  不能覆盖重叠占用（区间首尾相接不算重叠）。
+* **排期顺序**：每次影响排期的操作（提交 / 取消 / 领样 / 归还 / 推进营业日）
+  后，按预约登记先后（`seq`）逐单判断：只有此前已排上的预约**仍同时满足**、
+  且本单所有展位都能满足时才排上，否则候补。未领单可在重排中**换样**。
+* **失约**：营业日由库管单向推进；已排上的预约跨过开始日仍未领样即失约，
+  其规划占用立即释放。
+* **领样**：只在开始日办理，**整单交接**，库管提交每展位实际交出的样品。
+  样品必须实际在库且品类匹配展位；交出后此前已排上的其他预约仍须可满足，
+  否则整单拒绝且不留任何部分交接。交接回执（实际样品、借展单、出库日）
+  一经写出不可被后续重排改动。
+* **归还**：按原回执**分件归还**，只有该笔借展尚未归还的样品可办理；归还
+  当天即可再次借出。
+* **逾期**：规划未来预约时，已借出样品按约定归还日估算可用（归还日当天起
+  可排）。到归还日仍未实际收到的，立即从规划可用量移除（`overdue`），直到
+  实际归还；已交出的样品继续显示在原借展回执与未归还清单上。
+
+### 接口一览（Sandbox 委托 LoanDesk；写操作均带 request_no）
+
+| 方法 | 作用 |
+|---|---|
+| `register_arrival(box, [{bag_id,sample_id,category}], request_no)` | 整箱到库登记 |
+| `submit_loan(borrower, start, return, [{booth_id,categories}], request_no)` | 提交预约并立即重排 |
+| `cancel_loan(loan_id, request_no)` | 取消未领预约 |
+| `pickup_loan(loan_id, [{booth_id,sample_id}], request_no)` | 开始日整单领样，写交接回执 |
+| `return_loan_samples(loan_id, [sample_id], request_no)` | 按回执分件归还 |
+| `advance_business_day(request_no, steps=1)` | 单向推进营业日（失约 / 逾期判定） |
+| `list_loans(status=None)` / `loan_status(loan_id)` | 查各单已排上 / 候补 |
+| `list_handover_receipts(include_returned=True)` | 查交接回执 |
+| `unreturned_samples()` / `list_warehouse_samples()` | 查未归还样品 / 全库样品 |
+| `loan_audit()` / `report()["loan"]` | 借展不变量审计 |
+
+**幂等**：写操作用请求号重送——同号同内容返回原结果，同号改内容拒绝。
+所有变更在一把进程锁内校验后单次原子落盘（tmp+fsync+rename），重启后
+`Sandbox.from_snapshot` 经由同一磁盘恢复，请求号记录一并保留。
+
+## 借展测试覆盖（25 项，摘要）
+
+首发箱到库门禁（未发 / 回执丢失待核 / 已证实寄出 / 更正版首发可登记 / 补寄箱
+拒绝）；整箱登记、样品编号唯一、每袋一次入库；登记先后的严格排期优先级与
+候补；品类匹配、区间重叠与首尾相接；多展位整体分配（二分图匹配）；领样只在
+开始日、整单、品类匹配；实际领样触发未领单换样；会使已排上他单不可满足的
+交接整单拒绝且无部分交接；回执不受后续重排影响；跨开始日失约释放占用；逾期
+移出规划可用量、实际归还后恢复并当天可再借；分件归还与重复归还拒绝；请求号
+同内容幂等（含重复重送结果一致）/ 改内容拒绝 / 失败不占用请求号（含重启后）；
+并发写一致顺序；重启可查；审计能发现被篡改的排期与在外样品状态。

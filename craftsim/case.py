@@ -41,6 +41,7 @@ from .receipt import ReceiptEndpoint
 from .state import Snapshot
 from .stations import WeighTwin
 from .supplement import SupplementTracker
+from .loan import LoanDesk, LoanConflict
 
 
 class Conflict(Exception):
@@ -80,6 +81,8 @@ class Sandbox:
         self.cubby.register_version(2, 6)
         self.cubby.register_version(3, 8)
         self.supplements = SupplementTracker(self.ids, self.clock, self.labels)
+        # 展务库: 到库后的借展周转 (独立磁盘, 自带并发锁与请求号幂等).
+        self.loan_desk = LoanDesk(root, self.clock)
         self._target_labels: Dict[Tuple[str, str], str] = {}
         # Labels already held by the OLD (legacy) carrier endpoint, e.g. when an
         # imported parcel is taken over mid-flight.
@@ -1098,13 +1101,15 @@ class Sandbox:
 
     def report(self) -> dict:
         rec = self.reconcile()
+        loan = self.loan_desk.audit()
         return {
-            "ok": rec.ok,
+            "ok": rec.ok and loan["ok"],
             "findings": rec.findings,
             "advisories": rec.advisories,
             "per_order": rec.per_order,
             "ledger_entries": len(self.ledger.entries),
             "ledger_chain_problems": self.ledger.verify_chain(),
+            "loan": loan,
         }
 
     # ============================================================ reconciliation actions
@@ -1433,3 +1438,116 @@ class Sandbox:
         })
         return {"delivered": True, "receipt_id": receipt.receipt_id,
                 "order_state": order.state}
+
+    # ============================================================ 借展周转 (loan circulation)
+    def _loan_box(self, box_id: str) -> BoxVersion:
+        box = self._box(box_id)
+        return box
+
+    def register_arrival(self, box_id: str, assignments: List[dict],
+                         request_no: str) -> dict:
+        """到库登记: 凭一只已确认实际寄出的首发箱整箱入库.
+
+        为该箱每个袋指定样品编号与品类; 每袋只能入库一次, 样品编号全库唯一,
+        整箱登记成功后该箱样品才可用于借展.
+        """
+        box = self._loan_box(box_id)
+        try:
+            result = self.loan_desk.register_arrival(request_no, box, assignments)
+        except LoanConflict as exc:
+            raise Conflict(str(exc)) from exc
+        self.ledger.append("loan_arrival", {
+            "box_id": box_id, "request_no": request_no,
+            "arrival_id": result["arrival_id"], "samples": result["samples"],
+        })
+        return result
+
+    def submit_loan(self, borrower: str, start_day: str, return_day: str,
+                    booths: List[dict], request_no: str) -> dict:
+        """借展人提交预约 (开始日/归还日/若干展位及各展位可接受品类).
+
+        登记后立即按登记先后重排: 此前已排上的预约仍同时满足且本单全部展位
+        可满足时才排上, 否则进入候补.
+        """
+        try:
+            result = self.loan_desk.submit_loan(
+                request_no, borrower, start_day, return_day, booths)
+        except LoanConflict as exc:
+            raise Conflict(str(exc)) from exc
+        self.ledger.append("loan_submitted", {
+            "request_no": request_no, **{k: result[k] for k in
+            ("loan_id", "borrower", "start_day", "return_day", "status")},
+        })
+        return result
+
+    def cancel_loan(self, loan_id: str, request_no: str) -> dict:
+        """取消未领预约 (已领样/已失约/已取消的单子拒绝)."""
+        try:
+            result = self.loan_desk.cancel_loan(request_no, loan_id)
+        except LoanConflict as exc:
+            raise Conflict(str(exc)) from exc
+        self.ledger.append("loan_cancelled",
+                          {"request_no": request_no, "loan_id": loan_id})
+        return result
+
+    def pickup_loan(self, loan_id: str, handover: List[dict],
+                    request_no: str) -> dict:
+        """开始日整单领样: 库管提交每个展位实际交出的样品编号.
+
+        只接受整单交接; 样品必须实际在库且匹配展位; 交出后此前已排上的
+        其他预约仍须可满足, 否则整单拒绝且不留任何部分交接. 交接回执不可
+        被后续重排改动.
+        """
+        try:
+            result = self.loan_desk.pickup(request_no, loan_id, handover)
+        except LoanConflict as exc:
+            raise Conflict(str(exc)) from exc
+        self.ledger.append("loan_pickup", {
+            "request_no": request_no, "loan_id": loan_id,
+            "receipt_id": result["receipt_id"],
+            "outbound_day": result["outbound_day"], "handed": result["handed"],
+        })
+        return result
+
+    def return_loan_samples(self, loan_id: str, sample_ids: List[str],
+                            request_no: str) -> dict:
+        """按原回执分件归还; 只有该笔借展尚未归还的样品能办理, 归还当天可再借."""
+        try:
+            result = self.loan_desk.return_samples(request_no, loan_id, sample_ids)
+        except LoanConflict as exc:
+            raise Conflict(str(exc)) from exc
+        self.ledger.append("loan_return", {
+            "request_no": request_no, "loan_id": loan_id,
+            "return_id": result["return_id"], "returned": result["returned"],
+            "loan_status": result["loan_status"],
+        })
+        return result
+
+    def advance_business_day(self, request_no: str, steps: int = 1) -> dict:
+        """营业日单向推进; 跨过开始日未领的预约失约, 到期未还样品移出规划可用量."""
+        try:
+            result = self.loan_desk.advance_day(request_no, steps)
+        except LoanConflict as exc:
+            raise Conflict(str(exc)) from exc
+        self.ledger.append("loan_day_advanced", {"request_no": request_no, **result})
+        return result
+
+    # ---- read side -------------------------------------------------------
+    def list_loans(self, status: Optional[str] = None) -> List[dict]:
+        return self.loan_desk.list_loans(status)
+
+    def loan_status(self, loan_id: str) -> dict:
+        """库管查询各单是已排上还是候补."""
+        return self.loan_desk.loan_status(loan_id)
+
+    def list_handover_receipts(self, include_returned: bool = True) -> List[dict]:
+        return self.loan_desk.list_receipts(include_returned)
+
+    def unreturned_samples(self) -> List[dict]:
+        return self.loan_desk.unreturned_samples()
+
+    def list_warehouse_samples(self) -> List[dict]:
+        return self.loan_desk.list_samples()
+
+    def loan_audit(self) -> dict:
+        return self.loan_desk.audit()
